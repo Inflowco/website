@@ -44,6 +44,20 @@
   nav { position:fixed; left:0; right:0; bottom:0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
   nav button { flex:1; border:0; border-radius:0; background:none; color:var(--mute); font-size:13px; padding:14px 2px; }
   nav button.on { color:var(--ink); font-weight:700; }
+  .hero svg { display:block; width:100%; height:120px; border-radius:14px; margin-top:4px; }
+  .week { display:flex; gap:4px; margin-bottom:12px; }
+  .week > div { flex:1; text-align:center; font-size:12px; color:var(--mute); }
+  .dot { width:34px; height:34px; border-radius:50%; border:2px solid var(--line); margin:0 auto 4px; display:flex; align-items:center; justify-content:center; color:#fff; font-size:16px; }
+  .dot.on { background:var(--ok); border-color:var(--ok); }
+  .dot.today { border-color:var(--ink); }
+  .stats { display:flex; gap:8px; }
+  .stats div { flex:1; text-align:center; }
+  .stats b { display:block; font-size:28px; font-weight:600; }
+  .ring { display:block; margin:8px auto; color:var(--ink); }
+  .moods { display:flex; gap:5px; }
+  .moods button { flex:1; padding:8px 0; font-size:14px; }
+  .moods button.on { background:var(--go); border-color:var(--go); color:#fff; }
+  nav svg { display:block; margin:0 auto 3px; }
   #msg { position:fixed; left:14px; right:14px; bottom:calc(84px + env(safe-area-inset-bottom)); background:var(--ink); color:var(--bg); padding:12px 14px; border-radius:10px; display:none; font-size:15px; }
 </style>
 </head>
@@ -52,11 +66,11 @@
 <main id="view"></main>
 <div id="msg" role="status"></div>
 <nav>
-  <button data-tab="today">Today</button>
-  <button data-tab="quiet">Quiet time</button>
-  <button data-tab="checkin">Check in</button>
-  <button data-tab="places">Places</button>
-  <button data-tab="coach">Coach</button>
+  <button data-tab="today"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Today</button>
+  <button data-tab="quiet"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8 5-13 14-14 0 9-5 14-14 14zM5 19l7-7"/></svg>Quiet time</button>
+  <button data-tab="checkin"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg>Check in</button>
+  <button data-tab="places"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2zM9 4v14M15 6v14"/></svg>Places</button>
+  <button data-tab="coach"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg>Coach</button>
 </nav>
 <script src="app.js"></script>
 </body>

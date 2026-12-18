@@ -63,7 +63,7 @@ function speak() {
 }
 
 function load() {
-  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null };
+  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null, intentions: {}, reflect: null };
   try { return Object.assign(base, JSON.parse(localStorage.getItem(KEY) || '{}')); }
   catch (e) { return base; }
 }
@@ -133,8 +133,8 @@ async function finishQuiet() {
     lat: at ? at.lat : null, lon: at ? at.lon : null,
     nature: !at ? 'unknown' : (nearNatureSpot(at) ? 'yes' : 'pending')
   };
-  S.sessions.push(s); S.active = null; save(); busy = false;
-  tab = 'today'; render();
+  S.sessions.push(s); S.active = null; S.reflect = s.id; save(); busy = false;
+  tab = 'quiet'; render();
   resolveNature();
 }
 
@@ -162,6 +162,11 @@ function tick() {
   if (el) {
     const sec = Math.max(0, Math.ceil(left / 1000));
     el.textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  }
+  const arc = $('#arc');
+  if (arc && arc.setAttribute) {
+    const f = Math.min(1, (Date.now() - a.start) / (a.mins * 60000));
+    arc.setAttribute('stroke-dashoffset', (RING * (1 - f)).toFixed(1));
   }
 }
 
@@ -290,6 +295,7 @@ function summary() {
   const since = Date.now() - 7 * DAY;
   const ses = S.sessions.filter(s => s.start >= since && s.done);
   const days = new Set(ses.map(s => dayKey(s.start))).size;
+  const rated = ses.filter(x => x.mood);
   const occ = occurrences();
   const count = st => occ.filter(o => o.state === st).length;
   const extra = S.checkins.filter(c => c.t >= since);
@@ -299,6 +305,9 @@ function summary() {
     'Quiet time: ' + days + ' of 7 days, ' + ses.length + ' full sessions',
     'Stayed in one place: ' + ses.filter(s => s.stayed === true).length + ' yes, ' + ses.filter(s => s.stayed === false).length + ' no, ' + ses.filter(s => s.stayed == null).length + ' not confirmed',
     'In nature: ' + ses.filter(s => s.nature === 'yes').length + ' yes, ' + ses.filter(s => s.nature === 'no').length + ' no, ' + ses.filter(s => s.nature === 'pending' || s.nature === 'unknown').length + ' not confirmed',
+    'Feeling after quiet time: ' + (rated.length ? (rated.reduce((a, x) => a + x.mood, 0) / rated.length).toFixed(1) + ' of 5 on ' + rated.length + ' ratings' : 'not rated'),
+    'Intention set: ' + lastDays(7).filter(x => S.intentions[dayKey(x)]).length + ' of 7 days',
+    'Gratitude notes: ' + ses.filter(x => x.grateful).length,
     '',
     'Scheduled check ins: ' + (count('clear') + count('flagged')) + ' made of ' + (occ.length - count('due')) + ', ' + count('missed') + ' missed',
     'All check ins: ' + extra.filter(c => c.ok).length + ' clear, ' + extra.filter(c => !c.ok).length + ' at a listed place'
@@ -312,6 +321,69 @@ async function shareSummary() {
     if (navigator.share) await navigator.share({ text });
     else { await navigator.clipboard.writeText(text); say('Copied. Paste it into a message to your coach.'); }
   } catch (e) { /* share sheet closed */ }
+}
+
+/* ---------- graphics, week strip, intention and reflection ---------- */
+
+const RING = 628.3;   // circumference of the timer ring, radius 100
+const MOODS = ['Rough', 'Low', 'Okay', 'Good', 'Great'];
+let tempMood = 0;
+const LEAF = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 19c0-8 5-13 14-14 0 9-5 14-14 14zM5 19l7-7"/></svg>';
+const HERO = '<div class="hero"><svg viewBox="0 0 360 120" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Trail through hills at sunrise"><rect width="360" height="120" fill="#f3d9a4"/><circle cx="270" cy="62" r="26" fill="#f6b756"/><path d="M0 78 Q60 40 130 70 T260 62 T360 70 V120 H0Z" fill="#7fae7a"/><path d="M0 96 Q90 62 180 90 T360 84 V120 H0Z" fill="#3f7d57"/><path d="M150 120 Q170 100 200 96 T250 80" fill="none" stroke="#f6f4ee" stroke-width="5" stroke-linecap="round" stroke-dasharray="2 9"/><g fill="#1f3d2b"><path d="M48 96l10-26 10 26z"/><path d="M70 100l8-20 8 20z"/><path d="M300 98l9-24 9 24z"/></g></svg></div>';
+
+function lastDays(n) {
+  const out = [];
+  for (let d = n - 1; d >= 0; d--) { const x = new Date(); x.setDate(x.getDate() - d); out.push(x); }
+  return out;
+}
+
+function streak() {
+  const has = k => S.sessions.some(s => s.done && dayKey(s.start) === k);
+  const x = new Date(); let n = 0;
+  if (!has(dayKey(x))) x.setDate(x.getDate() - 1);   // today still open: count through yesterday
+  while (has(dayKey(x))) { n++; x.setDate(x.getDate() - 1); }
+  return n;
+}
+
+function weekCard() {
+  const since = Date.now() - 7 * DAY;
+  const wk = S.sessions.filter(s => s.start >= since && s.done);
+  let h = '<div class="card"><div class="week">' + lastDays(7).map((x, i) => {
+    const ses = S.sessions.filter(s => s.done && dayKey(s.start) === dayKey(x));
+    const nat = ses.some(s => s.nature === 'yes');
+    return '<div><div class="dot' + (ses.length ? ' on' : '') + (i === 6 ? ' today' : '') + '">' + (ses.length ? (nat ? LEAF : '&#10003;') : '') + '</div>' + DAYS[x.getDay()] + '</div>';
+  }).join('') + '</div>';
+  h += '<div class="stats"><div><b>' + streak() + '</b><span class="mute">day streak</span></div>' +
+    '<div><b>' + Math.round(wk.reduce((a, s) => a + (s.end - s.start) / 60000, 0)) + '</b><span class="mute">quiet minutes</span></div>' +
+    '<div><b>' + wk.filter(s => s.nature === 'yes').length + '</b><span class="mute">in nature</span></div></div>' +
+    '<p class="mute" style="margin:10px 0 0">Filled circle: quiet time done. Leaf: done in nature.</p></div>';
+  return h;
+}
+
+function intentionCard() {
+  const v = S.intentions[dayKey(Date.now())];
+  return '<div class="card"><h2>Intention for today</h2>' + (v ? '<p>' + esc(v) + '</p>' : '') +
+    '<div class="row"><input type="text" id="intent" maxlength="140" placeholder="' + (v ? 'Change it' : 'One thing I will do today') + '"><button data-act="save-intention">Save</button></div></div>';
+}
+
+function saveIntention() {
+  const v = ($('#intent').value || '').trim();
+  if (!v) return say('Type your intention first.');
+  S.intentions[dayKey(Date.now())] = v; save(); render();
+}
+
+function viewReflect() {
+  return '<div class="card"><h2>Quiet time logged</h2><p class="mute">How do you feel now?</p><div class="moods">' +
+    MOODS.map((m, i) => '<button data-act="mood" data-mood="' + (i + 1) + '">' + m + '</button>').join('') + '</div>' +
+    '<p class="mute">One thing I am grateful for</p><input type="text" id="grateful" maxlength="140">' +
+    '<p><button class="go" data-act="save-reflect">Save</button></p><p><button data-act="skip-reflect">Skip</button></p>' +
+    '<p class="mute">Your words stay on this phone. Your coach sees only the rating average and counts.</p></div>';
+}
+
+function saveReflect(skip) {
+  const s = S.sessions.find(x => x.id === S.reflect);
+  if (s && !skip) { s.mood = tempMood || null; s.grateful = ($('#grateful').value || '').trim() || null; }
+  S.reflect = null; tempMood = 0; save(); tab = 'today'; render();
 }
 
 /* ---------- views ---------- */
@@ -334,7 +406,7 @@ function stateLabel(o) {
 function viewToday() {
   const today = S.sessions.filter(s => dayKey(s.start) === dayKey(Date.now()));
   const due = occurrences().filter(o => o.state === 'due');
-  let h = coachCard();
+  let h = HERO + coachCard() + weekCard() + intentionCard();
   if (due.length) h += '<div class="card banner"><h2>Check in is due</h2><p class="mute">Scheduled for ' + fmtTime(due[0].t) + '. Open until ' + fmtTime(due[0].t + WINDOW) + '.</p><button class="go" data-act="checkin">Check in now</button></div>';
   if (S.active) h += '<div class="card banner"><h2>Quiet time is running</h2><button class="go" data-tab="quiet">Go to the timer</button></div>';
   h += '<div class="card"><h2>Quiet time today</h2>';
@@ -348,9 +420,10 @@ function viewToday() {
 }
 
 function viewQuiet() {
+  if (S.reflect && !S.active) return viewReflect();
   if (S.active) {
     const over = Date.now() >= S.active.start + S.active.mins * 60000;
-    return '<div class="card"><h2>' + S.active.mins + ' minute quiet time</h2><div class="timer" id="timer">0:00</div>' +
+    return '<div class="card"><h2>' + S.active.mins + ' minute quiet time</h2><svg class="ring" width="230" height="230" viewBox="0 0 230 230"><circle cx="115" cy="115" r="100" fill="none" stroke="var(--line)" stroke-width="10"/><circle id="arc" cx="115" cy="115" r="100" fill="none" stroke="var(--ok)" stroke-width="10" stroke-linecap="round" stroke-dasharray="' + RING + '" stroke-dashoffset="' + RING + '" transform="rotate(-90 115 115)"/><text id="timer" x="115" y="132" text-anchor="middle" font-size="50" font-weight="300" fill="currentColor">0:00</text></svg>' +
       '<p class="mute">' + (S.active.pos ? 'Start location saved.' : 'No start location.') + ' Stay where you are. You can lock the phone.</p>' +
       '<button class="go" data-act="finish">' + (over ? 'Finish' : 'Finish early') + '</button>' +
       '<p><button data-act="cancel">Cancel without logging</button></p></div>';
@@ -414,6 +487,10 @@ document.addEventListener('click', e => {
   else if (act === 'calendar') calendarFile();
   else if (act === 'share') shareSummary();
   else if (act === 'speak') speak();
+  else if (act === 'mood') { tempMood = Number(b.dataset.mood); document.querySelectorAll('.moods button').forEach(x => x.classList.toggle('on', x === b)); }
+  else if (act === 'save-reflect') saveReflect(false);
+  else if (act === 'skip-reflect') saveReflect(true);
+  else if (act === 'save-intention') saveIntention();
 });
 
 window.addEventListener('online', () => { render(); resolveNature(); });
