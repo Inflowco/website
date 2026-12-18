@@ -121,6 +121,73 @@
           "text": "Reach a 3 day quiet time streak"
         }
       ]
+    },
+    {
+      "id": "time-back",
+      "title": "Get your time back",
+      "note": "Find where the hours go, then take one of them back.",
+      "steps": [
+        {
+          "id": "a",
+          "type": "manual",
+          "text": "Write down where your hours went for 3 days"
+        },
+        {
+          "id": "b",
+          "type": "manual",
+          "text": "Pick one thing to stop doing this week"
+        },
+        {
+          "id": "c",
+          "type": "manual",
+          "text": "Block one hour for what matters most and keep it"
+        },
+        {
+          "id": "d",
+          "type": "intention",
+          "count": 5,
+          "text": "Set an intention on 5 days"
+        },
+        {
+          "id": "e",
+          "type": "quiet",
+          "count": 3,
+          "text": "Take quiet time 3 times"
+        }
+      ]
+    },
+    {
+      "id": "what-you-want",
+      "title": "Know what you want",
+      "note": "Get clear on the one thing, then take the first step.",
+      "steps": [
+        {
+          "id": "a",
+          "type": "manual",
+          "text": "Write the one thing you want most in the next 90 days"
+        },
+        {
+          "id": "b",
+          "type": "manual",
+          "text": "Write why it matters to you"
+        },
+        {
+          "id": "c",
+          "type": "nature",
+          "count": 1,
+          "text": "Take one quiet time in nature and think it over"
+        },
+        {
+          "id": "d",
+          "type": "manual",
+          "text": "Name the first small step and do it"
+        },
+        {
+          "id": "e",
+          "type": "manual",
+          "text": "Tell your coach what you chose"
+        }
+      ]
     }
   ]
 }

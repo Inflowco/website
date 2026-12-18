@@ -1,6 +1,6 @@
 'use strict';
 // Offline shell: serve from the phone first, refresh the saved copy in the background.
-const CACHE = 'squire-v6';
+const CACHE = 'squire-v7';
 const ASSETS = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'coach.json', 'coach/avatar.svg', 'coach/peter.jpg'];
 
 self.addEventListener('install', e => {
