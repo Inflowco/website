@@ -37,5 +37,90 @@
       "note": "This is a sample to show how events look. Real events go here."
     }
   ],
-  "videos": []
+  "videos": [],
+  "quests": [
+    {
+      "id": "first-week",
+      "title": "First week in the saddle",
+      "note": "Seven days to get the basics moving.",
+      "steps": [
+        {
+          "id": "q",
+          "type": "quiet",
+          "count": 5,
+          "text": "Take quiet time 5 times"
+        },
+        {
+          "id": "n",
+          "type": "nature",
+          "count": 2,
+          "text": "Do 2 of them in nature"
+        },
+        {
+          "id": "i",
+          "type": "intention",
+          "count": 3,
+          "text": "Set an intention on 3 days"
+        },
+        {
+          "id": "t",
+          "type": "manual",
+          "text": "Tell one person what you are working on"
+        }
+      ]
+    },
+    {
+      "id": "into-the-woods",
+      "title": "Into the woods",
+      "note": "Make the outdoors your regular spot.",
+      "steps": [
+        {
+          "id": "n",
+          "type": "nature",
+          "count": 3,
+          "text": "Take quiet time in nature 3 times"
+        },
+        {
+          "id": "g",
+          "type": "grateful",
+          "count": 3,
+          "text": "Write 3 gratitude notes"
+        },
+        {
+          "id": "s",
+          "type": "manual",
+          "text": "Save your own nature spot on the Places tab"
+        },
+        {
+          "id": "p",
+          "type": "manual",
+          "text": "Keep the phone in your pocket for one full session"
+        }
+      ]
+    },
+    {
+      "id": "hold-the-line",
+      "title": "Hold the line",
+      "note": "Stay clear of the places that pull you off the path.",
+      "steps": [
+        {
+          "id": "a",
+          "type": "manual",
+          "text": "Set check in times for your risky hours"
+        },
+        {
+          "id": "c",
+          "type": "clear",
+          "count": 5,
+          "text": "Make 5 clear check ins"
+        },
+        {
+          "id": "k",
+          "type": "streak",
+          "count": 3,
+          "text": "Reach a 3 day quiet time streak"
+        }
+      ]
+    }
+  ]
 }

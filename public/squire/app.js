@@ -63,7 +63,7 @@ function speak() {
 }
 
 function load() {
-  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null, intentions: {}, reflect: null, attended: {}, rsvp: {} };
+  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null, intentions: {}, reflect: null, attended: {}, rsvp: {}, quests: {} };
   try { return Object.assign(base, JSON.parse(localStorage.getItem(KEY) || '{}')); }
   catch (e) { return base; }
 }
@@ -296,6 +296,8 @@ function summary() {
   const ses = S.sessions.filter(s => s.start >= since && s.done);
   const days = new Set(ses.map(s => dayKey(s.start))).size;
   const rated = ses.filter(x => x.mood);
+  const qNow = quests().filter(q => S.quests[q.id] && !S.quests[q.id].completedAt).map(q => q.title + ' ' + Math.round(questProgress(q).pct * 100) + '%');
+  const qDone = quests().filter(q => S.quests[q.id] && S.quests[q.id].completedAt).map(q => q.title);
   const went = events().filter(ev => S.attended[evId(ev)] && S.attended[evId(ev)].t >= since).map(ev => ev.title);
   const occ = occurrences();
   const count = st => occ.filter(o => o.state === st).length;
@@ -309,6 +311,8 @@ function summary() {
     'Feeling after quiet time: ' + (rated.length ? (rated.reduce((a, x) => a + x.mood, 0) / rated.length).toFixed(1) + ' of 5 on ' + rated.length + ' ratings' : 'not rated'),
     'Intention set: ' + lastDays(7).filter(x => S.intentions[dayKey(x)]).length + ' of 7 days',
     'Gratitude notes: ' + ses.filter(x => x.grateful).length,
+    'Quests in progress: ' + (qNow.length ? qNow.join(', ') : 'none'),
+    'Quests completed: ' + (qDone.length ? qDone.join(', ') : 'none'),
     'Events attended: ' + (went.length ? went.length + ' (' + went.join(', ') + ')' : '0'),
     '',
     'Scheduled check ins: ' + (count('clear') + count('flagged')) + ' made of ' + (occ.length - count('due')) + ', ' + count('missed') + ' missed',
@@ -464,6 +468,82 @@ function videosSection() {
   return vs.length ? vs.map(videoCard).join('') : '<div class="card"><h2>Videos from your coach</h2><p class="mute">No videos yet.</p></div>';
 }
 
+/* ---------- quests: multi step challenges set by the coach in coach.json ---------- */
+
+const quests = () => (C && C.quests) || [];
+const stepId = (st, i) => st.id || String(i);
+
+function stepProgress(st, i, state) {
+  const since = state.start, n = st.count || 1;
+  const ses = S.sessions.filter(s => s.done && s.start >= since);
+  const day0 = new Date(since); day0.setHours(0, 0, 0, 0);
+  let have;
+  switch (st.type) {
+    case 'quiet': have = ses.length; break;
+    case 'nature': have = ses.filter(s => s.nature === 'yes').length; break;
+    case 'grateful': have = ses.filter(s => s.grateful).length; break;
+    case 'clear': have = S.checkins.filter(c => c.ok && c.t >= since).length; break;
+    case 'event': have = Object.values(S.attended).filter(a => a.t >= since).length; break;
+    case 'intention': have = Object.keys(S.intentions).filter(k => { const p = k.split('-').map(Number); return S.intentions[k] && new Date(p[0], p[1] - 1, p[2]) >= day0; }).length; break;
+    case 'streak': have = streak(); break;
+    default: have = state.done[stepId(st, i)] ? n : 0;       // manual step the person marks done
+  }
+  return { have: Math.min(have, n), n };
+}
+
+function questProgress(q) {
+  const state = S.quests[q.id];
+  if (!state) return { pct: 0, done: 0, total: (q.steps || []).length, complete: false };
+  let sum = 0, done = 0;
+  (q.steps || []).forEach((st, i) => { const p = stepProgress(st, i, state); sum += p.have / p.n; if (p.have >= p.n) done++; });
+  const total = (q.steps || []).length;
+  return { pct: total ? sum / total : 0, done, total, complete: total > 0 && done === total };
+}
+
+function refreshQuests() {
+  for (const q of quests()) {
+    const state = S.quests[q.id];
+    if (state && !state.completedAt && questProgress(q).complete) { state.completedAt = Date.now(); save(); say('Quest complete: ' + q.title); }
+  }
+}
+
+const bar = pct => '<div class="bar"><i style="width:' + Math.round(pct * 100) + '%"></i></div>';
+
+function questCard(q) {
+  const state = S.quests[q.id], p = questProgress(q);
+  let h = '<div class="card"><h2>' + esc(q.title) + '</h2>' + (q.note ? '<p class="mute">' + esc(q.note) + '</p>' : '');
+  if (state && state.completedAt) h += '<p class="ok"><b>Completed ' + fmtDay(state.completedAt) + '</b></p>';
+  else if (state) h += bar(p.pct) + '<p class="mute">' + p.done + ' of ' + p.total + ' steps done. Started ' + fmtDay(state.start) + '.</p>';
+  h += '<ul class="list">' + (q.steps || []).map((st, i) => {
+    let right = '';
+    if (state) {
+      const sp = stepProgress(st, i, state);
+      if (state.completedAt || sp.have >= sp.n) right = '<span class="ok">&#10003; done</span>';
+      else if (!st.type || st.type === 'manual') right = '<button class="small" data-act="quest-step" data-id="' + esc(q.id) + '" data-step="' + esc(stepId(st, i)) + '">Mark done</button>';
+      else right = '<span class="mute">' + sp.have + ' of ' + sp.n + '</span>';
+    }
+    return '<li><span>' + esc(st.text) + '</span>' + right + '</li>';
+  }).join('') + '</ul>';
+  if (!state) h += '<p><button class="go" data-act="quest-start" data-id="' + esc(q.id) + '">Start this quest</button></p>';
+  else h += '<p style="margin-bottom:0"><button class="small" data-act="' + (state.completedAt ? 'quest-start' : 'quest-quit') + '" data-id="' + esc(q.id) + '">' + (state.completedAt ? 'Do it again' : 'Drop this quest') + '</button></p>';
+  return h + '</div>';
+}
+
+function viewQuests() {
+  const qs = quests();
+  if (!qs.length) return '<div class="card"><h2>Quests</h2><p class="mute">No quests yet.</p></div>';
+  const rank = q => !S.quests[q.id] ? 1 : S.quests[q.id].completedAt ? 2 : 0;      // in progress first, finished last
+  return qs.slice().sort((a, b) => rank(a) - rank(b)).map(questCard).join('');
+}
+
+function activeQuestCard() {
+  const q = quests().find(x => S.quests[x.id] && !S.quests[x.id].completedAt);
+  if (!q) return '';
+  const p = questProgress(q);
+  return '<div class="card"><div class="mute">Your quest</div><h2>' + esc(q.title) + '</h2>' + bar(p.pct) +
+    '<p class="mute">' + p.done + ' of ' + p.total + ' steps done.</p><button data-tab="quests">Open quest</button></div>';
+}
+
 /* ---------- views ---------- */
 
 function natureLabel(s) {
@@ -484,7 +564,7 @@ function stateLabel(o) {
 function viewToday() {
   const today = S.sessions.filter(s => dayKey(s.start) === dayKey(Date.now()));
   const due = occurrences().filter(o => o.state === 'due');
-  let h = HERO + coachCard() + nextEventCard() + weekCard() + intentionCard();
+  let h = HERO + coachCard() + activeQuestCard() + nextEventCard() + weekCard() + intentionCard();
   if (due.length) h += '<div class="card banner"><h2>Check in is due</h2><p class="mute">Scheduled for ' + fmtTime(due[0].t) + '. Open until ' + fmtTime(due[0].t + WINDOW) + '.</p><button class="go" data-act="checkin">Check in now</button></div>';
   if (S.active) h += '<div class="card banner"><h2>Quiet time is running</h2><button class="go" data-tab="quiet">Go to the timer</button></div>';
   h += '<div class="card"><h2>Quiet time today</h2>';
@@ -542,7 +622,8 @@ function viewCoach() {
 }
 
 function render() {
-  const views = { today: viewToday, quiet: viewQuiet, checkin: viewCheckin, places: viewPlaces, coach: viewCoach };
+  refreshQuests();
+  const views = { quests: viewQuests, today: viewToday, quiet: viewQuiet, checkin: viewCheckin, places: viewPlaces, coach: viewCoach };
   $('#view').innerHTML = views[tab]();
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('#net').textContent = navigator.onLine ? '' : 'offline';
@@ -569,6 +650,9 @@ document.addEventListener('click', e => {
   else if (act === 'save-reflect') saveReflect(false);
   else if (act === 'skip-reflect') saveReflect(true);
   else if (act === 'save-intention') saveIntention();
+  else if (act === 'quest-start') { S.quests[b.dataset.id] = { start: Date.now(), done: {}, completedAt: null }; save(); render(); }
+  else if (act === 'quest-quit') { delete S.quests[b.dataset.id]; save(); render(); }
+  else if (act === 'quest-step') { const q = S.quests[b.dataset.id]; if (q) { q.done[b.dataset.step] = true; save(); render(); } }
   else if (act === 'rsvp') { S.rsvp[b.dataset.id] = !S.rsvp[b.dataset.id]; save(); render(); }
   else if (act === 'event-here') eventHere(b.dataset.id);
   else if (act === 'event-cal') eventCalendar(b.dataset.id);
