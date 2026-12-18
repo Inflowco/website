@@ -26,5 +26,16 @@
     {
       "text": "You know this is not where you want to be. Step out, take a breath, and call me."
     }
-  ]
+  ],
+  "events": [
+    {
+      "id": "sample-2027-01-09",
+      "title": "Sample event: Saturday morning walk",
+      "date": "2027-01-09",
+      "time": "09:00",
+      "place": "Location to be announced",
+      "note": "This is a sample to show how events look. Real events go here."
+    }
+  ],
+  "videos": []
 }

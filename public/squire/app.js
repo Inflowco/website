@@ -63,7 +63,7 @@ function speak() {
 }
 
 function load() {
-  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null, intentions: {}, reflect: null };
+  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null, intentions: {}, reflect: null, attended: {}, rsvp: {} };
   try { return Object.assign(base, JSON.parse(localStorage.getItem(KEY) || '{}')); }
   catch (e) { return base; }
 }
@@ -296,6 +296,7 @@ function summary() {
   const ses = S.sessions.filter(s => s.start >= since && s.done);
   const days = new Set(ses.map(s => dayKey(s.start))).size;
   const rated = ses.filter(x => x.mood);
+  const went = events().filter(ev => S.attended[evId(ev)] && S.attended[evId(ev)].t >= since).map(ev => ev.title);
   const occ = occurrences();
   const count = st => occ.filter(o => o.state === st).length;
   const extra = S.checkins.filter(c => c.t >= since);
@@ -308,6 +309,7 @@ function summary() {
     'Feeling after quiet time: ' + (rated.length ? (rated.reduce((a, x) => a + x.mood, 0) / rated.length).toFixed(1) + ' of 5 on ' + rated.length + ' ratings' : 'not rated'),
     'Intention set: ' + lastDays(7).filter(x => S.intentions[dayKey(x)]).length + ' of 7 days',
     'Gratitude notes: ' + ses.filter(x => x.grateful).length,
+    'Events attended: ' + (went.length ? went.length + ' (' + went.join(', ') + ')' : '0'),
     '',
     'Scheduled check ins: ' + (count('clear') + count('flagged')) + ' made of ' + (occ.length - count('due')) + ', ' + count('missed') + ' missed',
     'All check ins: ' + extra.filter(c => c.ok).length + ' clear, ' + extra.filter(c => !c.ok).length + ' at a listed place'
@@ -386,6 +388,82 @@ function saveReflect(skip) {
   S.reflect = null; tempMood = 0; save(); tab = 'today'; render();
 }
 
+/* ---------- in person events and videos, both read from coach.json ---------- */
+
+const HOUR = 60 * 60 * 1000;
+const events = () => (C && C.events) || [];
+const evId = ev => ev.id || (ev.title + '|' + ev.date);
+const evStart = ev => new Date(ev.date + 'T' + (ev.time || '09:00') + ':00').getTime();
+const upcoming = () => events().filter(ev => evStart(ev) > Date.now() - 4 * HOUR).sort((a, b) => evStart(a) - evStart(b));
+const safeUrl = u => /^https:\/\//.test(u || '') || /^coach\/[\w.\- ]+$/.test(u || '');
+
+function eventCard(ev, heading) {
+  const id = evId(ev), t = evStart(ev), now = Date.now(), att = S.attended[id];
+  const where = [ev.place, ev.address].filter(Boolean).join(', ');
+  let h = '<div class="card">' + (heading ? '<div class="mute">' + heading + '</div>' : '') + '<h2>' + esc(ev.title) + '</h2>' +
+    '<p>' + fmtDay(t) + ' at ' + fmtTime(t) + (where ? '<br>' + esc(where) : '') + '</p>' +
+    (ev.note ? '<p class="mute">' + esc(ev.note) + '</p>' : '');
+  if (att) h += '<p class="ok">You checked in at this event' + (att.verified ? ', location confirmed.' : '.') + '</p>';
+  else if (now >= t - HOUR && now <= t + 4 * HOUR) h += '<p><button class="go" data-act="event-here" data-id="' + esc(id) + '">I am here</button></p>';
+  h += '<div class="row"><button data-act="rsvp" data-id="' + esc(id) + '">' + (S.rsvp[id] ? 'Going. Tap to undo' : 'I plan to come') + '</button>' +
+    '<button data-act="event-cal" data-id="' + esc(id) + '">Add to calendar</button></div>';
+  const q = ev.lat != null ? ev.lat + ',' + ev.lon : (ev.address || '');
+  if (q) h += '<p style="margin-bottom:0"><a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q) + '" target="_blank" rel="noopener">Directions</a></p>';
+  if (ev.link && safeUrl(ev.link)) h += '<p style="margin-bottom:0"><a href="' + esc(ev.link) + '" target="_blank" rel="noopener">More about this event</a></p>';
+  return h + '</div>';
+}
+
+function nextEventCard() { const u = upcoming(); return u.length ? eventCard(u[0], 'Next event') : ''; }
+
+function eventsSection() {
+  const u = upcoming();
+  return u.length ? u.map((ev, i) => eventCard(ev, i ? '' : 'In person events')).join('')
+    : '<div class="card"><h2>In person events</h2><p class="mute">Nothing scheduled yet.</p></div>';
+}
+
+async function eventHere(id) {
+  const ev = events().find(x => evId(x) === id);
+  if (!ev || busy) return;
+  if (ev.lat == null) { S.attended[id] = { t: Date.now(), verified: false }; save(); say('Checked in. Welcome.'); return render(); }
+  busy = true; say('Getting your location...');
+  try {
+    const pos = await getPos();
+    if (dist(ev, pos) <= (ev.radius || 300) + Math.min(pos.acc, 200)) { S.attended[id] = { t: Date.now(), verified: true }; save(); say('Checked in. Welcome.'); }
+    else say('You do not look to be at the event yet. Try again when you arrive.');
+  } catch (e) { say(e.message + ' Not checked in.'); }
+  busy = false; render();
+}
+
+function eventCalendar(id) {
+  const ev = events().find(x => evId(x) === id);
+  if (!ev) return;
+  const pad = n => String(n).padStart(2, '0'), d = new Date(evStart(ev));
+  const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + 'T' + pad(d.getHours()) + pad(d.getMinutes()) + '00';
+  const clean = x => String(x || '').replace(/[\r\n]+/g, ' ').replace(/([,;\\])/g, '\\$1');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Squire//Event//EN', 'BEGIN:VEVENT', 'UID:' + encodeURIComponent(id) + '@squire',
+    'DTSTAMP:' + stamp, 'DTSTART:' + stamp, 'DURATION:PT' + (ev.minutes || 90) + 'M', 'SUMMARY:' + clean(ev.title),
+    'LOCATION:' + clean([ev.place, ev.address].filter(Boolean).join(', ')), 'DESCRIPTION:' + clean(ev.note),
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + clean(ev.title), 'TRIGGER:-PT60M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/calendar' }));
+  a.download = 'squire-event.ics';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+function videoCard(v) {
+  let h = '<div class="card"><h2>' + esc(v.title || 'Video') + '</h2>';
+  const yt = /(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/)([\w-]{11})/.exec(v.url || '');
+  if (yt) h += '<iframe src="https://www.youtube-nocookie.com/embed/' + yt[1] + '" title="' + esc(v.title || 'Video') + '" style="width:100%;aspect-ratio:16/9;border:0;border-radius:10px" allow="fullscreen; picture-in-picture" allowfullscreen loading="lazy"></iframe>';
+  else if (safeUrl(v.url) && /\.(mp4|m4v|mov|webm)$/i.test(v.url)) h += '<video controls playsinline preload="metadata" style="width:100%;border-radius:10px" src="' + esc(v.url) + '"></video>';
+  else if (safeUrl(v.url)) h += '<p><a href="' + esc(v.url) + '" target="_blank" rel="noopener">Watch the video</a></p>';
+  return h + (v.note ? '<p class="mute">' + esc(v.note) + '</p>' : '') + '</div>';
+}
+
+function videosSection() {
+  const vs = (C && C.videos) || [];
+  return vs.length ? vs.map(videoCard).join('') : '<div class="card"><h2>Videos from your coach</h2><p class="mute">No videos yet.</p></div>';
+}
+
 /* ---------- views ---------- */
 
 function natureLabel(s) {
@@ -406,7 +484,7 @@ function stateLabel(o) {
 function viewToday() {
   const today = S.sessions.filter(s => dayKey(s.start) === dayKey(Date.now()));
   const due = occurrences().filter(o => o.state === 'due');
-  let h = HERO + coachCard() + weekCard() + intentionCard();
+  let h = HERO + coachCard() + nextEventCard() + weekCard() + intentionCard();
   if (due.length) h += '<div class="card banner"><h2>Check in is due</h2><p class="mute">Scheduled for ' + fmtTime(due[0].t) + '. Open until ' + fmtTime(due[0].t + WINDOW) + '.</p><button class="go" data-act="checkin">Check in now</button></div>';
   if (S.active) h += '<div class="card banner"><h2>Quiet time is running</h2><button class="go" data-tab="quiet">Go to the timer</button></div>';
   h += '<div class="card"><h2>Quiet time today</h2>';
@@ -460,7 +538,7 @@ function viewPlaces() {
 }
 
 function viewCoach() {
-  return '<div class="card"><h2>Summary for your coach</h2><pre>' + esc(summary()) + '</pre><p><button class="go" data-act="share">Send to my coach</button></p><p class="mute">Counts only. No locations and no place names leave this phone.</p></div>';
+  return eventsSection() + videosSection() + '<div class="card"><h2>Summary for your coach</h2><pre>' + esc(summary()) + '</pre><p><button class="go" data-act="share">Send to my coach</button></p><p class="mute">Counts only. No locations and no place names leave this phone.</p></div>';
 }
 
 function render() {
@@ -491,6 +569,9 @@ document.addEventListener('click', e => {
   else if (act === 'save-reflect') saveReflect(false);
   else if (act === 'skip-reflect') saveReflect(true);
   else if (act === 'save-intention') saveIntention();
+  else if (act === 'rsvp') { S.rsvp[b.dataset.id] = !S.rsvp[b.dataset.id]; save(); render(); }
+  else if (act === 'event-here') eventHere(b.dataset.id);
+  else if (act === 'event-cal') eventCalendar(b.dataset.id);
 });
 
 window.addEventListener('online', () => { render(); resolveNature(); });
