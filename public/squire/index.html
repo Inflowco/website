@@ -60,6 +60,12 @@
   .bar { height:10px; background:var(--line); border-radius:5px; overflow:hidden; margin:8px 0; }
   .bar i { display:block; height:100%; background:var(--ok); }
   nav button { font-size:12px; }
+  .tiles { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:10px; }
+  .tile { text-align:center; text-decoration:none; color:var(--ink); font-size:13px; }
+  .tile span { display:flex; width:54px; height:54px; border-radius:14px; margin:0 auto 5px; align-items:center; justify-content:center; color:#fff; font-size:24px; font-weight:600; }
+  .tile b, .tile small { display:block; }
+  .tile small { color:var(--mute); font-size:11px; }
+  details summary { padding:8px 0; }
   nav svg { display:block; margin:0 auto 3px; }
   #msg { position:fixed; left:14px; right:14px; bottom:calc(84px + env(safe-area-inset-bottom)); background:var(--ink); color:var(--bg); padding:12px 14px; border-radius:10px; display:none; font-size:15px; }
 </style>

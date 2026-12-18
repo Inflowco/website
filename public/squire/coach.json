@@ -189,5 +189,27 @@
         }
       ]
     }
+  ],
+  "portals": [
+    {
+      "name": "Purpose",
+      "url": "https://apps.apple.com/app/id6749098156",
+      "cat": "Personal development"
+    },
+    {
+      "name": "Blinkist",
+      "url": "https://www.blinkist.com",
+      "cat": "Information"
+    },
+    {
+      "name": "Strava",
+      "url": "https://www.strava.com",
+      "cat": "Workout"
+    },
+    {
+      "name": "YouTube",
+      "url": "https://www.youtube.com",
+      "cat": "Information"
+    }
   ]
 }

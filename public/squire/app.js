@@ -63,7 +63,7 @@ function speak() {
 }
 
 function load() {
-  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null, intentions: {}, reflect: null, attended: {}, rsvp: {}, quests: {} };
+  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null, intentions: {}, reflect: null, attended: {}, rsvp: {}, quests: {}, portals: [] };
   try { return Object.assign(base, JSON.parse(localStorage.getItem(KEY) || '{}')); }
   catch (e) { return base; }
 }
@@ -544,6 +544,34 @@ function activeQuestCard() {
     '<p class="mute">' + p.done + ' of ' + p.total + ' steps done.</p><button data-tab="quests">Open quest</button></div>';
 }
 
+/* ---------- launchpad: doors to other guides, apps and accounts ---------- */
+
+const TILE_COLORS = ['#3f7d57', '#b3541e', '#2d6a8a', '#7a4f9a', '#8a6d1f', '#a32828'];
+
+function portalTile(p, i) {
+  return '<a class="tile" href="' + esc(p.url) + '" target="_blank" rel="noopener"><span style="background:' + TILE_COLORS[i % TILE_COLORS.length] + '">' +
+    esc((p.name || '?').trim().charAt(0).toUpperCase()) + '</span><b>' + esc(p.name) + '</b><small>' + esc(p.cat || '') + '</small></a>';
+}
+
+function portalCard() {
+  const all = ((C && C.portals) || []).concat(S.portals).filter(p => /^https:\/\//.test(p.url || ''));
+  let h = '<div class="card"><h2>My guides and apps</h2>';
+  h += all.length ? '<div class="tiles">' + all.map(portalTile).join('') + '</div>' : '<p class="mute">Add the other apps, coaches and sites you use.</p>';
+  h += '<details><summary class="mute">Add or remove my own</summary>';
+  if (S.portals.length) h += '<ul class="list">' + S.portals.map(p => '<li><span>' + esc(p.name) + '</span><button class="small" data-act="remove-portal" data-id="' + p.id + '">Remove</button></li>').join('') + '</ul>';
+  h += '<p><input type="text" id="portal-name" placeholder="Name" maxlength="30"></p><p><input type="text" id="portal-url" placeholder="Web address, starting with https://" inputmode="url" autocapitalize="off"></p>' +
+    '<div class="row"><select id="portal-cat"><option>Personal development</option><option>Workout</option><option>Information</option><option>Other</option></select><button data-act="add-portal">Add</button></div></details></div>';
+  return h;
+}
+
+function addPortal() {
+  const name = ($('#portal-name').value || '').trim();
+  let url = ($('#portal-url').value || '').trim();
+  if (url && !/^[a-z]+:\/\//i.test(url)) url = 'https://' + url;
+  if (!name || !/^https:\/\/[^\s.]+\.[^\s]+$/.test(url)) return say('Give it a name and a web address that starts with https.');
+  S.portals.push({ id: uid(), name, url, cat: $('#portal-cat').value }); save(); render();
+}
+
 /* ---------- views ---------- */
 
 function natureLabel(s) {
@@ -564,7 +592,7 @@ function stateLabel(o) {
 function viewToday() {
   const today = S.sessions.filter(s => dayKey(s.start) === dayKey(Date.now()));
   const due = occurrences().filter(o => o.state === 'due');
-  let h = HERO + coachCard() + activeQuestCard() + nextEventCard() + weekCard() + intentionCard();
+  let h = HERO + coachCard() + activeQuestCard() + nextEventCard() + weekCard() + intentionCard() + portalCard();
   if (due.length) h += '<div class="card banner"><h2>Check in is due</h2><p class="mute">Scheduled for ' + fmtTime(due[0].t) + '. Open until ' + fmtTime(due[0].t + WINDOW) + '.</p><button class="go" data-act="checkin">Check in now</button></div>';
   if (S.active) h += '<div class="card banner"><h2>Quiet time is running</h2><button class="go" data-tab="quiet">Go to the timer</button></div>';
   h += '<div class="card"><h2>Quiet time today</h2>';
@@ -653,6 +681,8 @@ document.addEventListener('click', e => {
   else if (act === 'quest-start') { S.quests[b.dataset.id] = { start: Date.now(), done: {}, completedAt: null }; save(); render(); }
   else if (act === 'quest-quit') { delete S.quests[b.dataset.id]; save(); render(); }
   else if (act === 'quest-step') { const q = S.quests[b.dataset.id]; if (q) { q.done[b.dataset.step] = true; save(); render(); } }
+  else if (act === 'add-portal') addPortal();
+  else if (act === 'remove-portal') removeItem('portals', b.dataset.id);
   else if (act === 'rsvp') { S.rsvp[b.dataset.id] = !S.rsvp[b.dataset.id]; save(); render(); }
   else if (act === 'event-here') eventHere(b.dataset.id);
   else if (act === 'event-cal') eventCalendar(b.dataset.id);
