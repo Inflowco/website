@@ -1,0 +1,429 @@
+'use strict';
+/* Squire: offline first accountability app. All data lives on this device (localStorage). */
+
+const KEY = 'squire.v1';
+const WINDOW = 60 * 60 * 1000;      // a scheduled check in can be answered for one hour
+const STAY_M = 75;                  // quiet time counts as "stayed put" within this many meters
+const NATURE_SPOT_M = 150;          // radius around a saved nature spot
+const DAY = 24 * 60 * 60 * 1000;
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const OVERPASS = 'https://overpass-api.de/api/interpreter';
+
+const S = load();
+let tab = 'today';
+let busy = false;
+
+/* ---------- coach: face, sayings, voice clips and links, all read from coach.json ---------- */
+
+const COACH_KEY = 'squire.coach';
+let C = (() => { try { return JSON.parse(localStorage.getItem(COACH_KEY)) || null; } catch (e) { return null; } })();
+
+async function fetchCoach() {
+  if (typeof fetch !== 'function') return;
+  try {
+    const r = await fetch('coach.json', { cache: 'no-cache' });
+    if (!r.ok) return;
+    C = await r.json();
+    localStorage.setItem(COACH_KEY, JSON.stringify(C));   // last good copy, for off the grid
+    render();
+  } catch (e) { /* offline: keep the saved copy */ }
+}
+
+function coachMessage() {
+  if (!C) return null;
+  const now = Date.now();
+  const kind = S.checkins.some(c => !c.ok && c.t > now - DAY) ? 'flagged'
+    : occurrences().some(o => o.state === 'missed' && o.t > now - DAY) ? 'missed'
+    : S.sessions.some(s => s.done && dayKey(s.start) === dayKey(now)) ? 'quietDone'
+    : 'daily';
+  const list = (C[kind] && C[kind].length) ? C[kind] : (C.daily || []);
+  if (!list.length) return null;
+  const d = new Date();
+  const dayNumber = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / DAY);
+  return list[dayNumber % list.length];
+}
+
+function coachCard() {
+  const m = coachMessage();
+  if (!m) return '';
+  let h = '<div class="card"><div style="display:flex;gap:12px;align-items:center">';
+  if (C.avatar) h += '<img src="' + esc(C.avatar) + '" alt="" width="64" height="64" style="border-radius:50%;object-fit:cover;flex:none">';
+  h += '<div><div class="mute">' + esc(C.name || 'Your coach') + '</div><div>' + esc(m.text) + '</div></div></div>';
+  h += '<div class="row" style="margin-top:10px"><button data-act="speak">' + (m.audio ? 'Hear it' : 'Read it aloud') + '</button>';
+  if (m.link && /^https:\/\//.test(m.link)) h += '<a href="' + esc(m.link) + '" target="_blank" rel="noopener" style="text-align:center">' + esc(m.linkLabel || 'Open link') + '</a>';
+  return h + '</div></div>';
+}
+
+function speak() {
+  const m = coachMessage();
+  if (!m) return;
+  const read = () => { if (window.speechSynthesis) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(m.text)); } };
+  if (m.audio) new Audio(m.audio).play().catch(read);   // the coach's own recording, when one is supplied
+  else read();
+}
+
+function load() {
+  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null };
+  try { return Object.assign(base, JSON.parse(localStorage.getItem(KEY) || '{}')); }
+  catch (e) { return base; }
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const fmtTime = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtDay = t => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+
+let msgTimer;
+function say(text) {
+  const el = $('#msg');
+  el.textContent = text; el.style.display = 'block';
+  clearTimeout(msgTimer); msgTimer = setTimeout(() => { el.style.display = 'none'; }, 5000);
+}
+
+/* ---------- location ---------- */
+
+function getPos() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('This browser has no location support.'));
+    navigator.geolocation.getCurrentPosition(
+      p => resolve({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 0 }),
+      e => reject(new Error(e.code === 1 ? 'Location permission is off. Turn it on for this site in the browser settings.'
+        : 'Could not get a location fix. Step outside or try again.')),
+      { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
+  });
+}
+
+function dist(a, b) {
+  const R = 6371000, rad = x => x * Math.PI / 180;
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/* ---------- quiet time ---------- */
+
+async function startQuiet(mins) {
+  if (busy) return; busy = true;
+  say('Getting your location...');
+  let pos = null;
+  try { pos = await getPos(); } catch (e) { say(e.message + ' Starting without a location.'); }
+  S.active = { start: Date.now(), mins, pos, rang: false };
+  save(); busy = false; render();
+}
+
+async function finishQuiet() {
+  if (busy || !S.active) return; busy = true;
+  const a = S.active, end = Date.now();
+  say('Checking your location...');
+  let pos = null;
+  try { pos = await getPos(); } catch (e) { say(e.message); }
+  let stayed = null, moved = null;
+  if (a.pos && pos) {
+    moved = Math.round(dist(a.pos, pos));
+    stayed = moved <= Math.max(STAY_M, a.pos.acc + pos.acc);
+  }
+  const at = a.pos || pos;
+  const s = {
+    id: uid(), start: a.start, end, mins: a.mins,
+    done: (end - a.start) >= a.mins * 60000 * 0.95,
+    stayed, moved,
+    lat: at ? at.lat : null, lon: at ? at.lon : null,
+    nature: !at ? 'unknown' : (nearNatureSpot(at) ? 'yes' : 'pending')
+  };
+  S.sessions.push(s); S.active = null; save(); busy = false;
+  tab = 'today'; render();
+  resolveNature();
+}
+
+function cancelQuiet() { S.active = null; save(); render(); }
+
+function bell() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = 528;
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.4, ctx.currentTime + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 4);
+    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 4.1);
+  } catch (e) { /* no audio available */ }
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+}
+
+function tick() {
+  const a = S.active;
+  if (!a) return;
+  const left = a.start + a.mins * 60000 - Date.now();
+  if (left <= 0 && !a.rang) { a.rang = true; save(); bell(); if (tab === 'quiet') render(); }
+  const el = $('#timer');
+  if (el) {
+    const sec = Math.max(0, Math.ceil(left / 1000));
+    el.textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  }
+}
+
+/* ---------- nature ---------- */
+
+function nearNatureSpot(pos) { return S.nature.some(n => dist(n, pos) <= NATURE_SPOT_M); }
+
+function natureQuery(lat, lon) {
+  const at = lat.toFixed(5) + ',' + lon.toFixed(5);
+  const lei = '[leisure~"^(park|nature_reserve|garden|dog_park)$"]';
+  const land = '[landuse~"^(forest|meadow|grass|recreation_ground|orchard)$"]';
+  const nat = '[natural~"^(wood|water|grassland|heath|scrub|wetland|beach)$"]';
+  const bnd = '[boundary~"^(national_park|protected_area)$"]';
+  return '[out:json][timeout:15];is_in(' + at + ')->.a;(' +
+    'area.a' + lei + ';area.a' + land + ';area.a' + nat + ';area.a' + bnd + ';' +
+    'nwr(around:50,' + at + ')' + lei + ';nwr(around:50,' + at + ')' + nat + ';' +
+    ');out tags 3;';
+}
+
+let resolving = false;
+async function resolveNature() {
+  if (resolving || !navigator.onLine) return;
+  resolving = true;
+  for (const s of S.sessions) {
+    if (s.nature !== 'pending' || s.lat == null) continue;
+    try {
+      const r = await fetch(OVERPASS, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'data=' + encodeURIComponent(natureQuery(s.lat, s.lon))
+      });
+      if (!r.ok) break;                       // service busy: leave pending, try again later
+      const d = await r.json();
+      s.nature = (d.elements && d.elements.length) ? 'yes' : 'no';
+      save();
+    } catch (e) { break; }                    // offline or blocked: stay pending
+  }
+  resolving = false; render();
+}
+
+/* ---------- check ins ---------- */
+
+function occurrences() {
+  const now = Date.now(), out = [];
+  for (const sc of S.schedule) {
+    const [h, m] = sc.time.split(':').map(Number);
+    for (let d = 0; d < 7; d++) {
+      const dt = new Date(); dt.setDate(dt.getDate() - d); dt.setHours(h, m, 0, 0);
+      const t = dt.getTime();
+      if (!sc.days.includes(dt.getDay()) || t > now || t < sc.created) continue;
+      const hit = S.checkins.find(c => c.t >= t && c.t <= t + WINDOW);
+      out.push({ t, state: hit ? (hit.ok ? 'clear' : 'flagged') : (now <= t + WINDOW ? 'due' : 'missed') });
+    }
+  }
+  return out.sort((a, b) => b.t - a.t);
+}
+
+async function checkIn() {
+  if (busy) return; busy = true;
+  say('Getting your location...');
+  try {
+    const pos = await getPos();
+    const hit = S.avoid.find(p => dist(p, pos) <= p.radius);
+    // Only the yes or no is kept. The check in location itself is not stored.
+    S.checkins.push({ t: Date.now(), ok: !hit });
+    save();
+    say(hit ? 'You are at a place on your list: ' + hit.name + '. Time to get back on the horse.' : 'All clear. Logged.');
+  } catch (e) { say(e.message + ' Check in not logged.'); }
+  busy = false; render();
+}
+
+/* ---------- places and schedule ---------- */
+
+async function addPlace(kind) {
+  if (busy) return;
+  const name = ($('#' + kind + '-name').value || '').trim();
+  if (!name) return say('Give it a name first.');
+  busy = true; say('Getting your location...');
+  try {
+    const pos = await getPos();
+    const item = { id: uid(), name, lat: pos.lat, lon: pos.lon };
+    if (kind === 'avoid') { item.radius = Number($('#avoid-radius').value); S.avoid.push(item); }
+    else S.nature.push(item);
+    save(); say('Saved where you are standing now.');
+  } catch (e) { say(e.message); }
+  busy = false; render();
+}
+
+function addSchedule() {
+  const time = $('#sc-time').value;
+  const days = [...document.querySelectorAll('.days input:checked')].map(i => Number(i.value));
+  if (!time || !days.length) return say('Pick a time and at least one day.');
+  S.schedule.push({ id: uid(), time, days, created: Date.now() });
+  save(); render();
+}
+
+function removeItem(list, id) {
+  S[list] = S[list].filter(x => x.id !== id); save(); render();
+}
+
+function calendarFile() {
+  if (!S.schedule.length) return say('Add a check in time first.');
+  const pad = n => String(n).padStart(2, '0');
+  const code = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Squire//Check in//EN'];
+  for (const sc of S.schedule) {
+    const [h, m] = sc.time.split(':').map(Number);
+    const d = new Date(); d.setHours(h, m, 0, 0);
+    while (!sc.days.includes(d.getDay())) d.setDate(d.getDate() + 1);
+    const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + 'T' + pad(h) + pad(m) + '00';
+    lines.push('BEGIN:VEVENT', 'UID:' + sc.id + '@squire', 'DTSTAMP:' + stamp, 'DTSTART:' + stamp, 'DURATION:PT15M',
+      'RRULE:FREQ=WEEKLY;BYDAY=' + sc.days.map(x => code[x]).join(','),
+      'SUMMARY:Squire check in', 'URL:' + location.origin + location.pathname,
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Squire check in', 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/calendar' }));
+  a.download = 'squire-check-ins.ics';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+/* ---------- coach summary ---------- */
+
+function summary() {
+  const since = Date.now() - 7 * DAY;
+  const ses = S.sessions.filter(s => s.start >= since && s.done);
+  const days = new Set(ses.map(s => dayKey(s.start))).size;
+  const occ = occurrences();
+  const count = st => occ.filter(o => o.state === st).length;
+  const extra = S.checkins.filter(c => c.t >= since);
+  const lines = [
+    'Squire summary, last 7 days (' + fmtDay(since) + ' to ' + fmtDay(Date.now()) + ')',
+    '',
+    'Quiet time: ' + days + ' of 7 days, ' + ses.length + ' full sessions',
+    'Stayed in one place: ' + ses.filter(s => s.stayed === true).length + ' yes, ' + ses.filter(s => s.stayed === false).length + ' no, ' + ses.filter(s => s.stayed == null).length + ' not confirmed',
+    'In nature: ' + ses.filter(s => s.nature === 'yes').length + ' yes, ' + ses.filter(s => s.nature === 'no').length + ' no, ' + ses.filter(s => s.nature === 'pending' || s.nature === 'unknown').length + ' not confirmed',
+    '',
+    'Scheduled check ins: ' + (count('clear') + count('flagged')) + ' made of ' + (occ.length - count('due')) + ', ' + count('missed') + ' missed',
+    'All check ins: ' + extra.filter(c => c.ok).length + ' clear, ' + extra.filter(c => !c.ok).length + ' at a listed place'
+  ];
+  return lines.join('\n');
+}
+
+async function shareSummary() {
+  const text = summary();
+  try {
+    if (navigator.share) await navigator.share({ text });
+    else { await navigator.clipboard.writeText(text); say('Copied. Paste it into a message to your coach.'); }
+  } catch (e) { /* share sheet closed */ }
+}
+
+/* ---------- views ---------- */
+
+function natureLabel(s) {
+  return s.nature === 'yes' ? '<span class="ok">in nature</span>'
+    : s.nature === 'no' ? '<span class="warn">not in nature</span>'
+    : s.nature === 'pending' ? '<span class="mute">nature check waits for signal</span>'
+    : '<span class="mute">no location</span>';
+}
+function stayLabel(s) {
+  return s.stayed === true ? '<span class="ok">stayed put</span>'
+    : s.stayed === false ? '<span class="warn">moved ' + s.moved + ' m</span>'
+    : '<span class="mute">place not confirmed</span>';
+}
+function stateLabel(o) {
+  return { clear: '<span class="ok">clear</span>', flagged: '<span class="bad">at a listed place</span>', due: '<span class="warn">due now</span>', missed: '<span class="bad">missed</span>' }[o.state];
+}
+
+function viewToday() {
+  const today = S.sessions.filter(s => dayKey(s.start) === dayKey(Date.now()));
+  const due = occurrences().filter(o => o.state === 'due');
+  let h = coachCard();
+  if (due.length) h += '<div class="card banner"><h2>Check in is due</h2><p class="mute">Scheduled for ' + fmtTime(due[0].t) + '. Open until ' + fmtTime(due[0].t + WINDOW) + '.</p><button class="go" data-act="checkin">Check in now</button></div>';
+  if (S.active) h += '<div class="card banner"><h2>Quiet time is running</h2><button class="go" data-tab="quiet">Go to the timer</button></div>';
+  h += '<div class="card"><h2>Quiet time today</h2>';
+  if (!today.length) h += '<p class="mute">Not yet. Find your spot and start.</p>';
+  else h += '<ul class="list">' + today.map(s => '<li><span>' + fmtTime(s.start) + ', ' + Math.round((s.end - s.start) / 60000) + ' min' + (s.done ? '' : ' (cut short)') + '</span><span>' + stayLabel(s) + ', ' + natureLabel(s) + '</span></li>').join('') + '</ul>';
+  if (!S.active) h += '<p><button class="go" data-tab="quiet">Start quiet time</button></p>';
+  h += '</div>';
+  const last = S.sessions[S.sessions.length - 1];
+  if (last && last.nature === 'no' && last.lat != null) h += '<div class="card"><p class="mute">The map did not show your last spot as a park or natural area. If it is your own nature spot, save it on the Places tab while you are standing there.</p></div>';
+  return h;
+}
+
+function viewQuiet() {
+  if (S.active) {
+    const over = Date.now() >= S.active.start + S.active.mins * 60000;
+    return '<div class="card"><h2>' + S.active.mins + ' minute quiet time</h2><div class="timer" id="timer">0:00</div>' +
+      '<p class="mute">' + (S.active.pos ? 'Start location saved.' : 'No start location.') + ' Stay where you are. You can lock the phone.</p>' +
+      '<button class="go" data-act="finish">' + (over ? 'Finish' : 'Finish early') + '</button>' +
+      '<p><button data-act="cancel">Cancel without logging</button></p></div>';
+  }
+  return '<div class="card"><h2>Start quiet time</h2><p class="mute">Your location is read at the start and at the end to confirm you stayed in one place.</p>' +
+    '<div class="row">' + [5, 10, 20, 30].map(m => '<button data-act="start" data-mins="' + m + '">' + m + ' min</button>').join('') + '</div></div>';
+}
+
+function viewCheckin() {
+  const occ = occurrences();
+  let h = '<div class="card"><h2>Check in</h2><p class="mute">Reads where you are and compares it with your list on this phone. Only clear or not clear is kept.</p><button class="go" data-act="checkin">Check in now</button></div>';
+  h += '<div class="card"><h2>Scheduled, last 7 days</h2>';
+  h += occ.length ? '<ul class="list">' + occ.map(o => '<li><span>' + fmtDay(o.t) + ', ' + fmtTime(o.t) + '</span>' + stateLabel(o) + '</li>').join('') + '</ul>'
+    : '<p class="mute">Nothing scheduled yet. Add check in times on the Places tab.</p>';
+  return h + '</div>';
+}
+
+function viewPlaces() {
+  const del = (list, x) => '<button class="small" data-act="remove" data-list="' + list + '" data-id="' + x.id + '">Remove</button>';
+  let h = '<div class="card"><h2>Places to stay away from</h2><p class="mute">Kept only on this phone. Never sent to your coach.</p>';
+  h += S.avoid.length ? '<ul class="list">' + S.avoid.map(p => '<li><span>' + esc(p.name) + ' <span class="mute">(' + p.radius + ' m)</span></span>' + del('avoid', p) + '</li>').join('') + '</ul>' : '';
+  h += '<p><input type="text" id="avoid-name" placeholder="Name, for your eyes only" maxlength="40"></p><div class="row"><select id="avoid-radius"><option value="100">Within 100 m</option><option value="200" selected>Within 200 m</option><option value="400">Within 400 m</option></select><button data-act="add-avoid">Add where I am now</button></div></div>';
+
+  h += '<div class="card"><h2>My nature spots</h2><p class="mute">Spots the map may not know, like your own woods. These count with no signal.</p>';
+  h += S.nature.length ? '<ul class="list">' + S.nature.map(p => '<li><span>' + esc(p.name) + '</span>' + del('nature', p) + '</li>').join('') + '</ul>' : '';
+  h += '<div class="row"><input type="text" id="nature-name" placeholder="Name" maxlength="40"><button data-act="add-nature">Add where I am now</button></div></div>';
+
+  h += '<div class="card"><h2>Check in times</h2><p class="mute">Set these for your risky hours.</p>';
+  h += S.schedule.length ? '<ul class="list">' + S.schedule.map(s => '<li><span>' + s.days.slice().sort().map(d => DAYS[d]).join(' ') + ' at ' + s.time + '</span>' + del('schedule', s) + '</li>').join('') + '</ul>' : '';
+  h += '<div class="days">' + DAYS.map((d, i) => '<label><input type="checkbox" value="' + i + '"><span>' + d + '</span></label>').join('') + '</div>';
+  h += '<div class="row"><input type="time" id="sc-time" value="21:00"><button data-act="add-schedule">Add time</button></div>';
+  h += '<p><button data-act="calendar">Add reminders to my calendar</button></p><p class="mute">The calendar alert is what reminds you when the app is closed.</p></div>';
+  return h;
+}
+
+function viewCoach() {
+  return '<div class="card"><h2>Summary for your coach</h2><pre>' + esc(summary()) + '</pre><p><button class="go" data-act="share">Send to my coach</button></p><p class="mute">Counts only. No locations and no place names leave this phone.</p></div>';
+}
+
+function render() {
+  const views = { today: viewToday, quiet: viewQuiet, checkin: viewCheckin, places: viewPlaces, coach: viewCoach };
+  $('#view').innerHTML = views[tab]();
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  $('#net').textContent = navigator.onLine ? '' : 'offline';
+  tick();
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.tab) { tab = b.dataset.tab; return render(); }
+  const act = b.dataset.act;
+  if (act === 'start') startQuiet(Number(b.dataset.mins));
+  else if (act === 'finish') finishQuiet();
+  else if (act === 'cancel') cancelQuiet();
+  else if (act === 'checkin') checkIn();
+  else if (act === 'add-avoid') addPlace('avoid');
+  else if (act === 'add-nature') addPlace('nature');
+  else if (act === 'add-schedule') addSchedule();
+  else if (act === 'remove') removeItem(b.dataset.list, b.dataset.id);
+  else if (act === 'calendar') calendarFile();
+  else if (act === 'share') shareSummary();
+  else if (act === 'speak') speak();
+});
+
+window.addEventListener('online', () => { render(); resolveNature(); });
+window.addEventListener('offline', render);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); resolveNature(); } });
+setInterval(tick, 500);
+
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+
+render();
+resolveNature();
+fetchCoach();

@@ -1,0 +1,30 @@
+{
+  "name": "Peter Vinck",
+  "avatar": "coach/peter.jpg",
+  "daily": [
+    {
+      "text": "Find your spot and take your quiet time today. That is the thing that has been working, so keep doing it."
+    },
+    {
+      "text": "Get outside today. Even ten minutes in the trees counts."
+    },
+    {
+      "text": "Stay on the path that is making you successful. One good day at a time."
+    }
+  ],
+  "quietDone": [
+    {
+      "text": "Quiet time is done. Good work. Carry that into the rest of your day."
+    }
+  ],
+  "missed": [
+    {
+      "text": "You missed a check in. No lecture. Get back on the horse and keep riding."
+    }
+  ],
+  "flagged": [
+    {
+      "text": "You know this is not where you want to be. Step out, take a breath, and call me."
+    }
+  ]
+}
