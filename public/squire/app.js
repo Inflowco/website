@@ -341,6 +341,50 @@ let tempMood = 0;
 const LEAF = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 19c0-8 5-13 14-14 0 9-5 14-14 14zM5 19l7-7"/></svg>';
 const HERO = '<div class="hero"><svg viewBox="0 0 360 120" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Trail through hills at sunrise"><rect width="360" height="120" fill="#f3d9a4"/><circle cx="270" cy="62" r="26" fill="#f6b756"/><path d="M0 78 Q60 40 130 70 T260 62 T360 70 V120 H0Z" fill="#7fae7a"/><path d="M0 96 Q90 62 180 90 T360 84 V120 H0Z" fill="#3f7d57"/><path d="M150 120 Q170 100 200 96 T250 80" fill="none" stroke="#f6f4ee" stroke-width="5" stroke-linecap="round" stroke-dasharray="2 9"/><g fill="#1f3d2b"><path d="M48 96l10-26 10 26z"/><path d="M70 100l8-20 8 20z"/><path d="M300 98l9-24 9 24z"/></g></svg></div>';
 
+// Growth banner: the tree grows with completed quiet times and the sky follows the clock.
+const STAGES = [[0, 'Seed'], [1, 'Sprout'], [3, 'Seedling'], [7, 'Sapling'], [15, 'Young tree'], [30, 'Standing tree']];
+
+function growthTree(st, x, by) {
+  const trunk = '#6b4a2f', g1 = '#2f7a4a', g2 = '#3f8f5a', g3 = '#56a86f';
+  if (st === 0) return '<ellipse cx="' + x + '" cy="' + by + '" rx="13" ry="4" fill="#5a4630"/><ellipse cx="' + x + '" cy="' + (by - 3) + '" rx="3.5" ry="2.5" fill="#c9a36a"/>';
+  if (st === 1) return '<ellipse cx="' + x + '" cy="' + by + '" rx="13" ry="4" fill="#5a4630"/><path d="M' + x + ' ' + by + 'v-13" stroke="' + g2 + '" stroke-width="2.5" stroke-linecap="round"/>' +
+    '<ellipse cx="' + (x - 5) + '" cy="' + (by - 14) + '" rx="6" ry="3" fill="' + g3 + '" transform="rotate(-28 ' + (x - 5) + ' ' + (by - 14) + ')"/><ellipse cx="' + (x + 5) + '" cy="' + (by - 15) + '" rx="6" ry="3" fill="' + g2 + '" transform="rotate(28 ' + (x + 5) + ' ' + (by - 15) + ')"/>';
+  const h = [0, 0, 24, 40, 56, 70][st], r = [0, 0, 10, 17, 24, 31][st], w = [0, 0, 2, 3.5, 5, 7][st], cy = by - h;
+  let t = '<path d="M' + (x - w) + ' ' + by + 'L' + (x - w * 0.45) + ' ' + (cy + r * 0.3) + 'H' + (x + w * 0.45) + 'L' + (x + w) + ' ' + by + 'Z" fill="' + trunk + '"/>';
+  if (st >= 4) t += '<path d="M' + x + ' ' + (by - h * 0.45) + 'l' + (-r * 0.55) + ' ' + (-r * 0.5) + 'M' + x + ' ' + (by - h * 0.55) + 'l' + (r * 0.5) + ' ' + (-r * 0.45) + '" stroke="' + trunk + '" stroke-width="' + (w * 0.5) + '" stroke-linecap="round" fill="none"/>';
+  const c = (dx, dy, k, col) => '<circle cx="' + (x + dx * r).toFixed(1) + '" cy="' + (cy + dy * r).toFixed(1) + '" r="' + (k * r).toFixed(1) + '" fill="' + col + '"/>';
+  return t + c(-0.72, 0.28, 0.72, g1) + c(0.74, 0.24, 0.76, g1) + c(0, 0, 1, g2) + c(-0.42, -0.45, 0.66, g3) + c(0.4, -0.52, 0.6, g2) + c(0.05, -0.2, 0.55, g3);
+}
+
+function heroBanner(count, hour) {
+  if (count == null) count = S.sessions.filter(s => s.done).length;
+  if (hour == null) hour = new Date().getHours();
+  let st = 0; STAGES.forEach((x, i) => { if (count >= x[0]) st = i; });
+  const next = STAGES[st + 1];
+  const mode = hour >= 5 && hour < 9 ? 'dawn' : hour >= 9 && hour < 17 ? 'day' : hour >= 17 && hour < 21 ? 'dusk' : 'night';
+  const sky = { dawn: ['#f3a56b', '#fbe3b8'], day: ['#6fb3e0', '#dff1f8'], dusk: ['#3d3a6b', '#f29a63'], night: ['#0b1530', '#2a4470'] }[mode];
+  const sun = { dawn: [262, 96, 20, '#fff1c4'], day: [286, 38, 17, '#fff3b0'], dusk: [92, 98, 20, '#ffd9a0'], night: [290, 36, 12, '#f2f0e4'] }[mode];
+  const shade = { dawn: ['#7a4a2a', 0.12], day: ['#000000', 0], dusk: ['#3d2a55', 0.3], night: ['#0b1530', 0.55] }[mode];
+  let g = '<defs><linearGradient id="hsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + sky[0] + '"/><stop offset="1" stop-color="' + sky[1] + '"/></linearGradient>' +
+    '<linearGradient id="hlake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + sky[1] + '"/><stop offset="1" stop-color="' + sky[0] + '"/></linearGradient><linearGradient id="hshade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + shade[0] + '" stop-opacity="0"/><stop offset="0.55" stop-color="' + shade[0] + '" stop-opacity="' + shade[1] + '"/><stop offset="1" stop-color="' + shade[0] + '" stop-opacity="' + shade[1] + '"/></linearGradient><clipPath id="hclip"><rect width="360" height="170" rx="14"/></clipPath></defs><g clip-path="url(#hclip)">' +
+    '<rect width="360" height="112" fill="url(#hsky)"/>';
+  if (mode === 'night') g += [[30, 20], [70, 44], [112, 16], [150, 38], [188, 22], [226, 50], [250, 14], [330, 60], [52, 66], [204, 70]].map(p => '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="1.1" fill="#fff" opacity="0.85"/>').join('');
+  g += '<circle cx="' + sun[0] + '" cy="' + sun[1] + '" r="' + (sun[2] * 1.9) + '" fill="' + sun[3] + '" opacity="0.22"/><circle cx="' + sun[0] + '" cy="' + sun[1] + '" r="' + sun[2] + '" fill="' + sun[3] + '"/>';
+  if (mode === 'night') g += '<circle cx="' + (sun[0] + 5) + '" cy="' + (sun[1] - 3) + '" r="' + (sun[2] - 1) + '" fill="' + sky[0] + '"/>';
+  g += '<path d="M0 104L34 76L62 92L108 54L150 90L196 64L238 94L292 70L330 90L360 80V114H0Z" fill="#8aa3ad"/><path d="M108 54l10 12-9-2-7 6zM196 64l9 10-8-2-6 5z" fill="#fff" opacity="0.55"/>' +
+    '<path d="M0 110Q58 86 128 104T262 100T360 106V118H0Z" fill="#5f9370"/>' +
+    [[22, 104], [40, 100], [150, 104], [168, 102], [316, 102], [334, 104]].map(p => '<path d="M' + p[0] + ' ' + p[1] + 'l6-17 6 17z" fill="#2f5f44"/>').join('') +
+    '<rect y="114" width="360" height="40" fill="url(#hlake)"/>' +
+    '<path d="M' + (sun[0] - 16) + ' 119h32M' + (sun[0] - 11) + ' 124h22M' + (sun[0] - 14) + ' 129h28M' + (sun[0] - 7) + ' 134h14" stroke="' + sun[3] + '" stroke-width="2" stroke-linecap="round" opacity="0.75"/>' +
+    '<path d="M20 123h26M120 128h34M200 121h22M300 131h30M64 134h20" stroke="#fff" stroke-width="1" stroke-linecap="round" opacity="0.4"/>' +
+    '<path d="M0 140Q86 124 186 136T360 130V170H0Z" fill="#2f6a48"/><path d="M0 152Q110 138 220 150T360 146V170H0Z" fill="#245639"/>' +
+    growthTree(st, 292, 142);
+  if (shade[1]) g += '<rect y="40" width="360" height="130" fill="url(#hshade)"/>';
+  g += '<text x="16" y="150" font-size="16" font-weight="700" fill="#fff" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">' + STAGES[st][1] + '</text>' +
+    '<text x="16" y="164" font-size="11" fill="#fff" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">' + count + ' quiet time' + (count === 1 ? '' : 's') + (next ? '. ' + next[1] + ' at ' + next[0] + '.' : '. Fully grown.') + '</text></g>';
+  return '<div class="hero"><svg viewBox="0 0 360 170" role="img" aria-label="Your growth: ' + STAGES[st][1] + ', ' + count + ' quiet times">' + g + '</svg></div>';
+}
+
 function lastDays(n) {
   const out = [];
   for (let d = n - 1; d >= 0; d--) { const x = new Date(); x.setDate(x.getDate() - d); out.push(x); }
@@ -840,7 +884,7 @@ function stateLabel(o) {
 function viewToday() {
   const today = S.sessions.filter(s => dayKey(s.start) === dayKey(Date.now()));
   const due = occurrences().filter(o => o.state === 'due');
-  let h = HERO + coachCard() + activeQuestCard() + nextEventCard() + weekCard() + '<div class="card"><button class="go" data-tab="dash">My dashboard</button><p class="mute" style="margin:8px 0 0">Review everything you have entered and save a backup.</p></div>' + intentionCard() + portalCard();
+  let h = heroBanner() + coachCard() + activeQuestCard() + nextEventCard() + weekCard() + '<div class="card"><button class="go" data-tab="dash">My dashboard</button><p class="mute" style="margin:8px 0 0">Review everything you have entered and save a backup.</p></div>' + intentionCard() + portalCard();
   if (due.length) h += '<div class="card banner"><h2>Check in is due</h2><p class="mute">Scheduled for ' + fmtTime(due[0].t) + '. Open until ' + fmtTime(due[0].t + WINDOW) + '.</p><button class="go" data-act="checkin">Check in now</button></div>';
   if (S.active) h += '<div class="card banner"><h2>Quiet time is running</h2><button class="go" data-tab="quiet">Go to the timer</button></div>';
   h += '<div class="card"><h2>Quiet time today</h2>';
