@@ -11,9 +11,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
-  :root { --bg:#f6f4ee; --card:#fff; --ink:#1d2420; --mute:#66706a; --line:#dcd9cf; --go:#1f3d2b; --ok:#2f7d4f; --warn:#b3541e; --bad:#a32828; }
+  :root { --bg:#f6f4ee; --card:#fff; --ink:#1d2420; --mute:#66706a; --line:#dcd9cf; --go:#1f3d2b; --ok:#2f7d4f; --warn:#b3541e; --bad:#a32828; --series:#2d6a8a; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#141815; --card:#1e2420; --ink:#e9ece7; --mute:#9aa49d; --line:#333b35; --go:#3f7d57; --ok:#62b884; --warn:#e09355; --bad:#e07070; }
+    :root { --bg:#141815; --card:#1e2420; --ink:#e9ece7; --mute:#9aa49d; --line:#333b35; --go:#3f7d57; --ok:#62b884; --warn:#e09355; --bad:#e07070; --series:#6fb1d6; }
   }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.45 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; padding-bottom:calc(74px + env(safe-area-inset-bottom)); }
@@ -66,6 +66,12 @@
   .tile b, .tile small { display:block; }
   .tile small { color:var(--mute); font-size:11px; }
   details summary { padding:8px 0; }
+  .seg { display:flex; gap:6px; }
+  .seg button { flex:1; padding:9px 0; font-size:14px; }
+  .seg button.on { background:var(--go); border-color:var(--go); color:#fff; }
+  .chart { display:block; width:100%; height:auto; }
+  .chart text { font-size:10px; fill:var(--mute); }
+  .stats small { display:block; font-size:12px; }
   nav svg { display:block; margin:0 auto 3px; }
   #msg { position:fixed; left:14px; right:14px; bottom:calc(84px + env(safe-area-inset-bottom)); background:var(--ink); color:var(--bg); padding:12px 14px; border-radius:10px; display:none; font-size:15px; }
 </style>

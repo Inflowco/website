@@ -213,11 +213,11 @@ async function resolveNature() {
 
 /* ---------- check ins ---------- */
 
-function occurrences() {
+function occurrences(n = 7) {
   const now = Date.now(), out = [];
   for (const sc of S.schedule) {
     const [h, m] = sc.time.split(':').map(Number);
-    for (let d = 0; d < 7; d++) {
+    for (let d = 0; d < n; d++) {
       const dt = new Date(); dt.setDate(dt.getDate() - d); dt.setHours(h, m, 0, 0);
       const t = dt.getTime();
       if (!sc.days.includes(dt.getDay()) || t > now || t < sc.created) continue;
@@ -234,8 +234,8 @@ async function checkIn() {
   try {
     const pos = await getPos();
     const hit = S.avoid.find(p => dist(p, pos) <= p.radius);
-    // Only the yes or no is kept. The check in location itself is not stored.
-    S.checkins.push({ t: Date.now(), ok: !hit });
+    // The check in location itself is not stored. A hit keeps only which listed place it was, on this phone, for the hot spot view.
+    S.checkins.push(hit ? { t: Date.now(), ok: false, place: hit.id } : { t: Date.now(), ok: true });
     save();
     say(hit ? 'You are at a place on your list: ' + hit.name + '. Time to get back on the horse.' : 'All clear. Logged.');
   } catch (e) { say(e.message + ' Check in not logged.'); }
@@ -576,6 +576,158 @@ function addPortal() {
   S.portals.push({ id: uid(), name, url, cat: $('#portal-cat').value }); save(); render();
 }
 
+/* ---------- dashboard charts, timeline switch and hot spots ---------- */
+
+let dashRange = 30;
+const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All']];
+const SERIES = 'var(--series)', TROUBLE = 'var(--warn)';
+const startOfDay = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const addDays = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); };
+const nice = v => { v = Math.max(v, 1); const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; };
+const shortLabel = l => String(l).replace('Week of ', '');
+const DAYPARTS = ['Morning', 'Afternoon', 'Evening', 'Night'];
+const daypart = t => { const h = new Date(t).getHours(); return h >= 5 && h < 12 ? 0 : h >= 12 && h < 17 ? 1 : h >= 17 && h < 22 ? 2 : 3; };
+
+function rangeBounds() {
+  const now = Date.now();
+  if (dashRange) { const from = startOfDay(addDays(now, -(dashRange - 1))); return { from, to: now + 1, prev: { from: addDays(from, -dashRange), to: from } }; }
+  const first = Math.min(now, ...S.sessions.map(s => s.start), ...S.checkins.map(c => c.t));
+  return { from: startOfDay(first), to: now + 1, prev: null };
+}
+
+function metrics(from, to) {
+  const all = S.sessions.filter(s => s.start >= from && s.start < to), ses = all.filter(s => s.done), rated = ses.filter(s => s.mood);
+  const cks = S.checkins.filter(c => c.t >= from && c.t < to), flagged = cks.filter(c => !c.ok);
+  const missed = occurrences(400).filter(o => o.state === 'missed' && o.t >= from && o.t < to);
+  return {
+    minutes: Math.round(all.reduce((a, x) => a + (x.end - x.start) / 60000, 0)), count: ses.length, nature: ses.filter(x => x.nature === 'yes').length,
+    mood: rated.length ? rated.reduce((a, x) => a + x.mood, 0) / rated.length : null, clear: cks.filter(c => c.ok).length,
+    trouble: flagged.length + missed.length, troubleTimes: flagged.map(c => c.t).concat(missed.map(o => o.t)), flagged
+  };
+}
+
+function buckets(from, to) {
+  const span = Math.round((startOfDay(to) - from) / DAY) + 1, out = [];
+  const md = t => { const d = new Date(t); return (d.getMonth() + 1) + '/' + d.getDate(); };
+  if (span <= 31) for (let t = from; t < to; t = addDays(t, 1)) out.push({ t0: t, t1: addDays(t, 1), label: md(t) });
+  else if (span <= 120) for (let t = from; t < to; t = addDays(t, 7)) out.push({ t0: t, t1: addDays(t, 7), label: 'Week of ' + md(t) });
+  else {
+    const d = new Date(from); d.setDate(1); let t = d.getTime();
+    while (t < to) { const n = new Date(t); n.setMonth(n.getMonth() + 1); out.push({ t0: t, t1: n.getTime(), label: new Date(t).toLocaleDateString([], { month: 'short', year: '2-digit' }) }); t = n.getTime(); }
+  }
+  return out.slice(-36);
+}
+
+function barChart(vals, labels, unit, color, aria) {
+  const W = 320, H = 150, L = 30, R = 6, T = 12, B = 22, pw = W - L - R, ph = H - T - B, n = vals.length || 1;
+  const max = nice(Math.max(...vals, 1)), slot = pw / n, bw = Math.max(2, Math.min(26, slot - 2)), y0 = T + ph, f = x => x.toFixed(1);
+  let g = '';
+  vals.forEach((v, i) => {
+    const x = L + i * slot + (slot - bw) / 2, h = v / max * ph, y = y0 - h, r = Math.min(4, bw / 2, h);
+    const tip = esc(labels[i] + ': ' + v + ' ' + unit);
+    g += '<g data-tip="' + tip + '"><title>' + tip + '</title><rect x="' + f(L + i * slot) + '" y="' + T + '" width="' + f(slot) + '" height="' + ph + '" fill="transparent"/>' +
+      (v > 0 ? '<path d="M' + f(x) + ',' + y0 + 'V' + f(y + r) + 'Q' + f(x) + ',' + f(y) + ' ' + f(x + r) + ',' + f(y) + 'H' + f(x + bw - r) + 'Q' + f(x + bw) + ',' + f(y) + ' ' + f(x + bw) + ',' + f(y + r) + 'V' + y0 + 'Z" fill="' + color + '"/>' : '') + '</g>';
+  });
+  const ticks = n <= 8 ? vals.map((_, i) => i) : [0, Math.floor((n - 1) / 2), n - 1];
+  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(aria) + '">' +
+    '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + T + '" y2="' + T + '" stroke="var(--line)" stroke-dasharray="2 3"/><line x1="' + L + '" x2="' + (W - R) + '" y1="' + y0 + '" y2="' + y0 + '" stroke="var(--line)"/>' +
+    '<text x="' + (L - 5) + '" y="' + (T + 4) + '" text-anchor="end">' + max + '</text><text x="' + (L - 5) + '" y="' + (y0 + 3) + '" text-anchor="end">0</text>' + g +
+    ticks.map((i, k) => '<text x="' + f(L + i * slot + slot / 2) + '" y="' + (H - 6) + '" text-anchor="' + (n <= 8 || k === 1 ? 'middle' : k === 0 ? 'start' : 'end') + '">' + esc(shortLabel(labels[i])) + '</text>').join('') + '</svg>';
+}
+
+function moodChart(vals, labels) {
+  const W = 320, H = 140, L = 44, R = 10, T = 12, B = 22, pw = W - L - R, ph = H - T - B, n = vals.length || 1, f = x => x.toFixed(1);
+  const X = i => L + (n === 1 ? pw / 2 : i * pw / (n - 1)), Y = v => T + (5 - v) / 4 * ph;
+  let grid = '', line = '', dots = '', seg = [];
+  [[5, 'Great'], [3, 'Okay'], [1, 'Rough']].forEach(([v, name]) => { grid += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + f(Y(v)) + '" y2="' + f(Y(v)) + '" stroke="var(--line)"' + (v === 1 ? '' : ' stroke-dasharray="2 3"') + '/><text x="' + (L - 6) + '" y="' + f(Y(v) + 3) + '" text-anchor="end">' + name + '</text>'; });
+  const flush = () => { if (seg.length > 1) line += '<polyline points="' + seg.join(' ') + '" fill="none" stroke="' + SERIES + '" stroke-width="2" stroke-linejoin="round"/>'; seg = []; };
+  vals.forEach((v, i) => {
+    if (v == null) return flush();
+    seg.push(f(X(i)) + ',' + f(Y(v)));
+    const tip = esc(labels[i] + ': felt ' + v.toFixed(1) + ' of 5');
+    dots += '<g data-tip="' + tip + '"><title>' + tip + '</title><circle cx="' + f(X(i)) + '" cy="' + f(Y(v)) + '" r="12" fill="transparent"/><circle cx="' + f(X(i)) + '" cy="' + f(Y(v)) + '" r="4" fill="' + SERIES + '" stroke="var(--card)" stroke-width="2"/></g>';
+  });
+  flush();
+  const ticks = n <= 8 ? vals.map((_, i) => i) : [0, Math.floor((n - 1) / 2), n - 1];
+  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Feeling after quiet time over time">' + grid + line + dots +
+    ticks.map((i, k) => '<text x="' + f(X(i)) + '" y="' + (H - 6) + '" text-anchor="' + (n === 1 || k === 1 || (n <= 8 && i > 0 && i < n - 1) ? 'middle' : i === 0 ? 'start' : 'end') + '">' + esc(shortLabel(labels[i])) + '</text>').join('') + '</svg>';
+}
+
+function placeHits(from, to) {
+  return S.avoid.map(p => ({ p, hits: S.checkins.filter(c => !c.ok && c.place === p.id && c.t >= from && c.t < to).length }));
+}
+
+function hotSpotMap(from, to) {
+  const hits = placeHits(from, to), ses = S.sessions.filter(x => x.lat != null && x.start >= from && x.start < to);
+  const pts = hits.map(h => h.p).concat(S.nature, ses);
+  if (!pts.length) return '<p class="mute">No locations saved yet.</p>';
+  const W = 320, H = 230, lat0 = pts.reduce((a, p) => a + p.lat, 0) / pts.length, lon0 = pts.reduce((a, p) => a + p.lon, 0) / pts.length;
+  const mx = p => (p.lon - lon0) * Math.cos(lat0 * Math.PI / 180) * 111320, my = p => (p.lat - lat0) * 110540;
+  const ext = Math.max(300, ...pts.map(p => Math.max(Math.abs(mx(p)), Math.abs(my(p))) * 1.3));
+  const k = (H / 2 - 16) / ext, X = p => W / 2 + mx(p) * k, Y = p => H / 2 - my(p) * k, f = x => x.toFixed(1);
+  const barM = nice(ext / 2), barLabel = barM >= 1000 ? (barM / 1000) + ' km' : barM + ' m';
+  let g = '<rect x="0" y="0" width="' + W + '" height="' + H + '" rx="10" fill="var(--bg)" stroke="var(--line)"/>';
+  ses.forEach(p => { g += '<circle cx="' + f(X(p)) + '" cy="' + f(Y(p)) + '" r="3" fill="var(--mute)" opacity="0.6"/>'; });
+  S.nature.forEach(p => { const tip = esc(p.name + ': nature spot'); g += '<g data-tip="' + tip + '"><title>' + tip + '</title><circle cx="' + f(X(p)) + '" cy="' + f(Y(p)) + '" r="6" fill="var(--ok)" stroke="var(--card)" stroke-width="2"/><text x="' + f(X(p) + 9) + '" y="' + f(Y(p) + 3) + '">' + esc(p.name) + '</text></g>'; });
+  hits.forEach(({ p, hits: n }) => {
+    const r = 9 + Math.min(n, 6) * 3, tip = esc(p.name + ': ' + n + ' check in' + (n === 1 ? '' : 's') + ' at this place');
+    g += '<g data-tip="' + tip + '"><title>' + tip + '</title><circle cx="' + f(X(p)) + '" cy="' + f(Y(p)) + '" r="' + r + '" fill="var(--bad)" fill-opacity="0.2" stroke="var(--bad)" stroke-width="2"/><text x="' + f(X(p)) + '" y="' + f(Y(p) + 3) + '" text-anchor="middle" style="fill:var(--ink);font-weight:700">' + n + '</text><text x="' + f(X(p)) + '" y="' + f(Y(p) + r + 11) + '" text-anchor="middle" style="fill:var(--ink)">' + esc(p.name) + '</text></g>';
+  });
+  g += '<line x1="12" x2="' + f(12 + barM * k) + '" y1="' + (H - 12) + '" y2="' + (H - 12) + '" stroke="var(--mute)" stroke-width="2"/><text x="' + f(16 + barM * k) + '" y="' + (H - 9) + '">' + barLabel + '</text><text x="' + (W - 10) + '" y="16" text-anchor="end">North is up</text>';
+  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Map of your saved places">' + g + '</svg>' +
+    '<p class="mute" style="margin:8px 0 0">Red ring with a number: a place to stay away from and how many check ins happened there. Green: your nature spots. Gray dots: quiet times. No streets are drawn. This map never leaves your phone.</p>';
+}
+
+function hotSpotWarnings(m, prev, from, to) {
+  const out = [];
+  placeHits(from, to).filter(h => h.hits > 0).sort((a, b) => b.hits - a.hits).forEach(h => out.push(esc(h.p.name) + ': ' + h.hits + ' check in' + (h.hits === 1 ? '' : 's') + ' at this place'));
+  if (m.trouble >= 2) {
+    const byDay = [0, 0, 0, 0, 0, 0, 0], byPart = [0, 0, 0, 0];
+    m.troubleTimes.forEach(t => { byDay[new Date(t).getDay()]++; byPart[daypart(t)]++; });
+    const d = byDay.indexOf(Math.max(...byDay)), p = byPart.indexOf(Math.max(...byPart));
+    out.push('Most trouble falls on ' + DAYS[d] + ' and in the ' + DAYPARTS[p].toLowerCase() + ' (' + byDay[d] + ' and ' + byPart[p] + ' of ' + m.trouble + ')');
+  }
+  if (prev && m.trouble > prev.trouble) out.push('Trouble is up: ' + m.trouble + ' this period against ' + prev.trouble + ' the period before');
+  return out;
+}
+
+function dashTop() {
+  const b = rangeBounds(), m = metrics(b.from, b.to), prev = b.prev ? metrics(b.prev.from, b.prev.to) : null;
+  const label = RANGES.find(r => r[0] === dashRange)[1];
+  let h = '<div class="card"><h2>My dashboard</h2><div class="seg">' + RANGES.map(r => '<button data-act="range" data-n="' + r[0] + '"' + (r[0] === dashRange ? ' class="on"' : '') + '>' + r[1] + '</button>').join('') + '</div></div>';
+
+  const warn = hotSpotWarnings(m, prev, b.from, b.to);
+  h += '<div class="card' + (warn.length ? ' banner' : '') + '"><h2>' + (warn.length ? '<span class="warn">&#9888;</span> Hot spot warnings' : 'Hot spot warnings') + '</h2>' +
+    (warn.length ? '<ul class="list">' + warn.map(w => '<li>' + w + '</li>').join('') + '</ul>' : '<p class="mute">None in this period.</p>') + '</div>';
+
+  const change = (cur, was, upIsGood, digits) => {
+    if (!prev || cur == null || was == null) return '';
+    const d = cur - was, txt = Math.abs(d).toFixed(digits || 0);
+    if (Math.abs(d) < (digits ? 0.05 : 0.5)) return '<small class="mute">No change</small>';
+    return '<small class="mute"><span class="' + ((d > 0) === upIsGood ? 'ok' : 'bad') + '">' + (d > 0 ? '&#9650;' : '&#9660;') + '</span> ' + (d > 0 ? 'Up ' : 'Down ') + txt + '</small>';
+  };
+  const tile = (n, name, ch) => '<div><b>' + n + '</b><span class="mute">' + name + '</span>' + ch + '</div>';
+  h += '<div class="card"><h2>' + (dashRange ? 'Last ' + label : 'All time') + '</h2><div class="stats">' +
+    tile(m.minutes, 'quiet minutes', change(m.minutes, prev && prev.minutes, true)) + tile(m.count, 'quiet times', change(m.count, prev && prev.count, true)) + tile(m.nature, 'in nature', change(m.nature, prev && prev.nature, true)) +
+    '</div><div class="stats" style="margin-top:12px">' +
+    tile(m.mood == null ? 'n/a' : m.mood.toFixed(1), 'feeling of 5', change(m.mood, prev && prev.mood, true, 1)) + tile(m.clear, 'clear check ins', change(m.clear, prev && prev.clear, true)) + tile(m.trouble, 'missed or flagged', change(m.trouble, prev && prev.trouble, false)) +
+    '</div>' + (prev ? '<p class="mute" style="margin:10px 0 0">Up and down compare with the ' + label + ' before.</p>' : '') + '</div>';
+
+  const bk = buckets(b.from, b.to), labels = bk.map(x => x.label);
+  const inB = (t, x) => t >= x.t0 && t < x.t1;
+  h += '<div class="card"><h2>Quiet minutes</h2>' + barChart(bk.map(x => Math.round(S.sessions.filter(s => inB(s.start, x)).reduce((a, s) => a + (s.end - s.start) / 60000, 0))), labels, 'min', SERIES, 'Quiet minutes over time') + '<p class="mute" style="margin:6px 0 0">Tap a bar for its number.</p></div>';
+  const moods = bk.map(x => { const r = S.sessions.filter(s => s.mood && inB(s.start, x)); return r.length ? r.reduce((a, s) => a + s.mood, 0) / r.length : null; });
+  h += '<div class="card"><h2>Feeling after quiet time</h2>' + (moods.some(v => v != null) ? moodChart(moods, labels) : '<p class="mute">No ratings in this period.</p>') + '</div>';
+
+  const byDay = [0, 0, 0, 0, 0, 0, 0], byPart = [0, 0, 0, 0];
+  m.troubleTimes.forEach(t => { byDay[new Date(t).getDay()]++; byPart[daypart(t)]++; });
+  h += '<div class="card"><h2>When trouble happens</h2>' + (m.trouble ? '<p class="mute">Missed and flagged check ins by day of the week</p>' + barChart(byDay, DAYS, 'missed or flagged', TROUBLE, 'Missed and flagged check ins by day of the week') +
+    '<p class="mute">By time of day</p>' + barChart(byPart, DAYPARTS, 'missed or flagged', TROUBLE, 'Missed and flagged check ins by time of day') : '<p class="mute">No missed or flagged check ins in this period.</p>') + '</div>';
+
+  h += '<div class="card"><h2>Hot spot map</h2>' + hotSpotMap(b.from, b.to) + '</div>';
+  return h;
+}
+
 /* ---------- dashboard: review every input, plus backup and restore ---------- */
 
 const keyDate = k => { const p = k.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); };
@@ -599,6 +751,7 @@ function viewDash() {
     stat(Math.round(S.sessions.reduce((a, s) => a + (s.end - s.start) / 60000, 0)), 'minutes') + stat(done.filter(s => s.nature === 'yes').length, 'in nature') + '</div>' +
     '<div class="stats" style="margin-top:10px">' + stat(longestStreak(), 'best streak') + stat(S.checkins.filter(c => c.ok).length, 'clear check ins') +
     stat(quests().filter(q => S.quests[q.id] && S.quests[q.id].completedAt).length, 'quests done') + '</div></div>';
+  h = dashTop() + h.replace('<h2>My dashboard</h2>', '<h2>All time</h2>');
 
   const ses = S.sessions.slice().sort((a, b) => b.start - a.start);
   h += section('Quiet times', ses.length, '<ul class="list">' + ses.map(s => '<li style="display:block"><div>' + fmtDay(s.start) + ', ' + fmtTime(s.start) + ', ' +
@@ -754,6 +907,8 @@ function render() {
 }
 
 document.addEventListener('click', e => {
+  const tipEl = e.target.closest('[data-tip]');
+  if (tipEl) return say(tipEl.dataset.tip);
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.tab) { tab = b.dataset.tab; return render(); }
@@ -777,6 +932,7 @@ document.addEventListener('click', e => {
   else if (act === 'quest-quit') { delete S.quests[b.dataset.id]; save(); render(); }
   else if (act === 'quest-step') { const q = S.quests[b.dataset.id]; if (q) { q.done[b.dataset.step] = true; save(); render(); } }
   else if (act === 'add-portal') addPortal();
+  else if (act === 'range') { dashRange = Number(b.dataset.n); render(); }
   else if (act === 'backup') backupFile();
   else if (act === 'csv') csvFile();
   else if (act === 'restore') $('#restore-file').click();
