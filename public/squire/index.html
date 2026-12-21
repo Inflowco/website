@@ -59,7 +59,7 @@
   .moods button.on { background:var(--go); border-color:var(--go); color:#fff; }
   .bar { height:10px; background:var(--line); border-radius:5px; overflow:hidden; margin:8px 0; }
   .bar i { display:block; height:100%; background:var(--ok); }
-  nav button { font-size:12px; }
+  nav button { font-size:10.5px; padding:12px 0; }
   .tiles { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:10px; }
   .tile { text-align:center; text-decoration:none; color:var(--ink); font-size:13px; }
   .tile span { display:flex; width:54px; height:54px; border-radius:14px; margin:0 auto 5px; align-items:center; justify-content:center; color:#fff; font-size:24px; font-weight:600; }
@@ -77,10 +77,11 @@
 <nav>
   <button data-tab="today"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Today</button>
   <button data-tab="quests"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>Quests</button>
-  <button data-tab="quiet"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8 5-13 14-14 0 9-5 14-14 14zM5 19l7-7"/></svg>Quiet time</button>
+  <button data-tab="quiet"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8 5-13 14-14 0 9-5 14-14 14zM5 19l7-7"/></svg>Quiet</button>
   <button data-tab="checkin"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg>Check in</button>
   <button data-tab="places"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2zM9 4v14M15 6v14"/></svg>Places</button>
   <button data-tab="coach"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg>Coach</button>
+  <button data-tab="dash"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V11M12 20V4M19 20v-6M2 20h20"/></svg>Dashboard</button>
 </nav>
 <script src="app.js"></script>
 </body>
