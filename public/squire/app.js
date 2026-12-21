@@ -1001,6 +1001,10 @@ setInterval(tick, 500);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
+// A link ending in #dash, #quests and so on opens straight to that tab.
+const startTab = (location.hash || '').slice(1);
+if (['today', 'quests', 'quiet', 'checkin', 'places', 'coach', 'dash'].includes(startTab)) tab = startTab;
+
 render();
 resolveNature();
 fetchCoach();
