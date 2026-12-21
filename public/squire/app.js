@@ -62,8 +62,12 @@ function speak() {
   else read();
 }
 
+function blank() {
+  return { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null, intentions: {}, reflect: null, attended: {}, rsvp: {}, quests: {}, portals: [] };
+}
+
 function load() {
-  const base = { sessions: [], checkins: [], avoid: [], nature: [], schedule: [], active: null, intentions: {}, reflect: null, attended: {}, rsvp: {}, quests: {}, portals: [] };
+  const base = blank();
   try { return Object.assign(base, JSON.parse(localStorage.getItem(KEY) || '{}')); }
   catch (e) { return base; }
 }
@@ -572,6 +576,97 @@ function addPortal() {
   S.portals.push({ id: uid(), name, url, cat: $('#portal-cat').value }); save(); render();
 }
 
+/* ---------- dashboard: review every input, plus backup and restore ---------- */
+
+const keyDate = k => { const p = k.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); };
+
+function longestStreak() {
+  const days = [...new Set(S.sessions.filter(s => s.done).map(s => keyDate(dayKey(s.start)).getTime()))].sort((a, b) => a - b);
+  let best = 0, run = 0, prev = null;
+  for (const d of days) { run = (prev != null && Math.round((d - prev) / DAY) === 1) ? run + 1 : 1; best = Math.max(best, run); prev = d; }
+  return best;
+}
+
+function section(title, count, body, open) {
+  return '<div class="card"><details' + (open ? ' open' : '') + '><summary><b>' + title + '</b> <span class="mute">(' + count + ')</span></summary>' +
+    (count ? body : '<p class="mute">Nothing yet.</p>') + '</details></div>';
+}
+
+function viewDash() {
+  const done = S.sessions.filter(s => s.done);
+  const stat = (n, label) => '<div><b>' + n + '</b><span class="mute">' + label + '</span></div>';
+  let h = '<div class="card"><h2>My dashboard</h2><div class="stats">' + stat(done.length, 'quiet times') +
+    stat(Math.round(S.sessions.reduce((a, s) => a + (s.end - s.start) / 60000, 0)), 'minutes') + stat(done.filter(s => s.nature === 'yes').length, 'in nature') + '</div>' +
+    '<div class="stats" style="margin-top:10px">' + stat(longestStreak(), 'best streak') + stat(S.checkins.filter(c => c.ok).length, 'clear check ins') +
+    stat(quests().filter(q => S.quests[q.id] && S.quests[q.id].completedAt).length, 'quests done') + '</div></div>';
+
+  const ses = S.sessions.slice().sort((a, b) => b.start - a.start);
+  h += section('Quiet times', ses.length, '<ul class="list">' + ses.map(s => '<li style="display:block"><div>' + fmtDay(s.start) + ', ' + fmtTime(s.start) + ', ' +
+    Math.round((s.end - s.start) / 60000) + ' min' + (s.done ? '' : ' (cut short)') + '</div><div>' + stayLabel(s) + ', ' + natureLabel(s) +
+    (s.mood ? ', felt ' + MOODS[s.mood - 1].toLowerCase() : '') + '</div>' + (s.grateful ? '<div class="mute">Grateful for: ' + esc(s.grateful) + '</div>' : '') + '</li>').join('') + '</ul>', true);
+
+  const ints = Object.keys(S.intentions).filter(k => S.intentions[k]).sort((a, b) => keyDate(b) - keyDate(a));
+  h += section('Intentions', ints.length, '<ul class="list">' + ints.map(k => '<li style="display:block"><div class="mute">' + fmtDay(keyDate(k)) + '</div>' + esc(S.intentions[k]) + '</li>').join('') + '</ul>');
+
+  const cks = S.checkins.slice().sort((a, b) => b.t - a.t);
+  h += section('Check ins', cks.length, '<ul class="list">' + cks.map(c => '<li><span>' + fmtDay(c.t) + ', ' + fmtTime(c.t) + '</span>' + (c.ok ? '<span class="ok">clear</span>' : '<span class="bad">at a listed place</span>') + '</li>').join('') + '</ul>');
+
+  const qs = quests().filter(q => S.quests[q.id]);
+  h += section('Quests', qs.length, '<ul class="list">' + qs.map(q => { const st = S.quests[q.id]; return '<li><span>' + esc(q.title) + '</span><span class="mute">' +
+    (st.completedAt ? 'completed ' + fmtDay(st.completedAt) : Math.round(questProgress(q).pct * 100) + '% since ' + fmtDay(st.start)) + '</span></li>'; }).join('') + '</ul>');
+
+  const evs = events().filter(ev => S.attended[evId(ev)]);
+  h += section('Events attended', evs.length, '<ul class="list">' + evs.map(ev => '<li><span>' + esc(ev.title) + '</span><span class="mute">' + fmtDay(S.attended[evId(ev)].t) + '</span></li>').join('') + '</ul>');
+
+  h += section('My places, times and apps', S.avoid.length + S.nature.length + S.schedule.length + S.portals.length, '<ul class="list">' +
+    S.avoid.map(p => '<li><span>' + esc(p.name) + '</span><span class="mute">stay away, ' + p.radius + ' m</span></li>').join('') +
+    S.nature.map(p => '<li><span>' + esc(p.name) + '</span><span class="mute">nature spot</span></li>').join('') +
+    S.schedule.map(x => '<li><span>' + x.days.slice().sort().map(d => DAYS[d]).join(' ') + ' at ' + x.time + '</span><span class="mute">check in time</span></li>').join('') +
+    S.portals.map(p => '<li><span>' + esc(p.name) + '</span><span class="mute">' + esc(p.cat || 'app') + '</span></li>').join('') + '</ul><p class="mute">Change these on the Places tab and the Today screen.</p>');
+
+  h += '<div class="card"><h2>Keep it long term</h2><p class="mute">Everything lives on this phone only. Save a backup file to iCloud, Google Drive or email so a lost or new phone does not lose it.</p>' +
+    '<p class="mute">Last backup: ' + (S.lastBackup ? fmtDay(S.lastBackup) : 'never') + '</p>' +
+    '<button class="go" data-act="backup">Save a backup file</button>' +
+    '<p><button data-act="csv">Save quiet times as a spreadsheet file</button></p>' +
+    '<p><button data-act="restore">Restore from a backup file</button><input type="file" id="restore-file" accept=".json,application/json" hidden></p></div>';
+  return h;
+}
+
+function buildBackup() { S.lastBackup = Date.now(); save(); return JSON.stringify({ app: 'squire', version: 1, saved: S.lastBackup, data: S }); }
+
+function applyBackup(text) {
+  let o;
+  try { o = JSON.parse(text); } catch (e) { return false; }
+  if (!o || o.app !== 'squire' || !o.data || !Array.isArray(o.data.sessions)) return false;
+  Object.keys(S).forEach(k => delete S[k]);
+  Object.assign(S, blank(), o.data, { active: null, reflect: null });
+  save(); return true;
+}
+
+async function sendFile(name, type, text) {
+  try {
+    const f = new File([text], name, { type });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+const fileDate = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+async function backupFile() { await sendFile('squire-backup-' + fileDate() + '.json', 'application/json', buildBackup()); render(); }
+
+function buildCsv() {
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const rows = [['Date', 'Start', 'Minutes', 'Completed', 'Stayed put', 'In nature', 'Feeling', 'Grateful for', 'Intention that day']];
+  S.sessions.slice().sort((a, b) => a.start - b.start).forEach(s => rows.push([new Date(s.start).toLocaleDateString(), fmtTime(s.start), Math.round((s.end - s.start) / 60000),
+    s.done ? 'Yes' : 'No', s.stayed == null ? '' : (s.stayed ? 'Yes' : 'No'), s.nature, s.mood ? MOODS[s.mood - 1] : '', s.grateful || '', S.intentions[dayKey(s.start)] || '']));
+  return rows.map(r => r.map(q).join(',')).join('\r\n');
+}
+
+function csvFile() { sendFile('squire-quiet-times-' + fileDate() + '.csv', 'text/csv', buildCsv()); }
+
 /* ---------- views ---------- */
 
 function natureLabel(s) {
@@ -592,7 +687,7 @@ function stateLabel(o) {
 function viewToday() {
   const today = S.sessions.filter(s => dayKey(s.start) === dayKey(Date.now()));
   const due = occurrences().filter(o => o.state === 'due');
-  let h = HERO + coachCard() + activeQuestCard() + nextEventCard() + weekCard() + intentionCard() + portalCard();
+  let h = HERO + coachCard() + activeQuestCard() + nextEventCard() + weekCard() + '<div class="card"><button class="go" data-tab="dash">My dashboard</button><p class="mute" style="margin:8px 0 0">Review everything you have entered and save a backup.</p></div>' + intentionCard() + portalCard();
   if (due.length) h += '<div class="card banner"><h2>Check in is due</h2><p class="mute">Scheduled for ' + fmtTime(due[0].t) + '. Open until ' + fmtTime(due[0].t + WINDOW) + '.</p><button class="go" data-act="checkin">Check in now</button></div>';
   if (S.active) h += '<div class="card banner"><h2>Quiet time is running</h2><button class="go" data-tab="quiet">Go to the timer</button></div>';
   h += '<div class="card"><h2>Quiet time today</h2>';
@@ -651,7 +746,7 @@ function viewCoach() {
 
 function render() {
   refreshQuests();
-  const views = { quests: viewQuests, today: viewToday, quiet: viewQuiet, checkin: viewCheckin, places: viewPlaces, coach: viewCoach };
+  const views = { dash: viewDash, quests: viewQuests, today: viewToday, quiet: viewQuiet, checkin: viewCheckin, places: viewPlaces, coach: viewCoach };
   $('#view').innerHTML = views[tab]();
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('#net').textContent = navigator.onLine ? '' : 'offline';
@@ -682,10 +777,20 @@ document.addEventListener('click', e => {
   else if (act === 'quest-quit') { delete S.quests[b.dataset.id]; save(); render(); }
   else if (act === 'quest-step') { const q = S.quests[b.dataset.id]; if (q) { q.done[b.dataset.step] = true; save(); render(); } }
   else if (act === 'add-portal') addPortal();
+  else if (act === 'backup') backupFile();
+  else if (act === 'csv') csvFile();
+  else if (act === 'restore') $('#restore-file').click();
   else if (act === 'remove-portal') removeItem('portals', b.dataset.id);
   else if (act === 'rsvp') { S.rsvp[b.dataset.id] = !S.rsvp[b.dataset.id]; save(); render(); }
   else if (act === 'event-here') eventHere(b.dataset.id);
   else if (act === 'event-cal') eventCalendar(b.dataset.id);
+});
+
+document.addEventListener('change', e => {
+  if (e.target.id !== 'restore-file' || !e.target.files[0]) return;
+  const r = new FileReader();
+  r.onload = () => { if (confirm('Replace everything on this phone with the backup file?')) say(applyBackup(r.result) ? 'Backup restored.' : 'That file is not a Squire backup.'); render(); };
+  r.readAsText(e.target.files[0]);
 });
 
 window.addEventListener('online', () => { render(); resolveNature(); });
